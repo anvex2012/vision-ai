@@ -1,0 +1,11 @@
+#!/bin/sh
+# Created by anvex2012
+# Lanciato dagli agenti prima di ogni azione. Se non trova un motore JavaScript, nega.
+dir=$(cd "$(dirname "$0")/.." && pwd)
+for n in "$(command -v node)" /opt/homebrew/bin/node /usr/local/bin/node; do
+  [ -x "$n" ] && "$n" -e 'process.exit(+process.versions.node.split(".")[0] >= 22 ? 0 : 1)' 2>/dev/null && exec "$n" "$dir/hook.js" "$1"
+done
+app=$(cat "$dir/electron" 2>/dev/null)
+[ -x "$app" ] && ELECTRON_RUN_AS_NODE=1 exec "$app" "$dir/hook.js" "$1"
+echo "Vision AI: motore JavaScript non trovato, azione negata." >&2
+exit 2

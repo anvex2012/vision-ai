@@ -1,0 +1,117 @@
+{
+  "name": "vision-ai",
+  "productName": "Vision AI",
+  "version": "3.0.0",
+  "private": true,
+  "description": "See and block what AI coding agents do on your computer, in real time (macOS, Windows, Linux)",
+  "type": "module",
+  "main": "app/main.js",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "build:native": "node native/build.mjs",
+    "build:ui": "vite build",
+    "build": "npm run build:native && npm run build:ui",
+    "start": "npm run build && electron .",
+    "package": "npm run build && electron-builder",
+    "test": "node --test",
+    "package:all": "node native/build.mjs --all && npm run build:ui && electron-builder --mac --win --linux --x64 && electron-builder --mac --arm64"
+  },
+  "dependencies": {
+    "lucide-react": "^1.96.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^6.4.0",
+    "electron": "^45.8.2",
+    "vite": "^8.4.6",
+    "electron-builder": "^26.18.0"
+  },
+  "author": "anvex2012",
+  "homepage": "https://github.com/anvex2012/vision-ai",
+  "build": {
+    "appId": "local.vision-ai",
+    "productName": "Vision AI",
+    "directories": {
+      "output": "release",
+      "buildResources": "assets"
+    },
+    "files": [
+      "app/**",
+      "core/**",
+      "dist/**",
+      "assets/*.png",
+      "package.json",
+      "!node_modules/**",
+      "LICENSE"
+    ],
+    "artifactName": "Vision-AI-${version}-${os}-${arch}.${ext}",
+    "publish": null,
+    "npmRebuild": false,
+    "mac": {
+      "target": [
+        "dmg"
+      ],
+      "icon": "assets/icon.icns",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "category": "public.app-category.developer-tools",
+      "extraResources": [
+        {
+          "from": "build/native/darwin-${arch}",
+          "to": "native"
+        }
+      ]
+    },
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "icon": "assets/icon.png",
+      "extraResources": [
+        {
+          "from": "build/native/win32-${arch}",
+          "to": "native"
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "buildUniversalInstaller": false
+    },
+    "linux": {
+      "target": [
+        "deb",
+        "tar.gz"
+      ],
+      "icon": "assets/icon.png",
+      "category": "Development",
+      "maintainer": "anvex2012 <287074665+anvex2012@users.noreply.github.com>",
+      "executableName": "vision-ai",
+      "synopsis": "See and block what AI agents do",
+      "syncDesktopName": true,
+      "extraResources": [
+        {
+          "from": "build/native/linux-${arch}",
+          "to": "native"
+        }
+      ]
+    },
+    "deb": {
+      "compression": "gz"
+    },
+    "afterPack": "native/check.cjs",
+    "copyright": "Copyright © 2026 anvex2012"
+  },
+  "desktopName": "vision-ai.desktop",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/anvex2012/vision-ai.git"
+  },
+  "bugs": "https://github.com/anvex2012/vision-ai/issues"
+}

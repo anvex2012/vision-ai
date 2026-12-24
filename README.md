@@ -1,0 +1,84 @@
+# Vision AI
+
+Created by **anvex2012**
+
+See what AI coding agents do on your computer, in real time, and approve or deny risky actions before they happen. Vision AI runs on macOS, Windows and Linux. It works locally and sends no data anywhere.
+
+The interface is currently in Italian.
+
+> **Status:** tested on macOS. The Windows and Linux packages build correctly but have not been run on real machines yet. Live blocking has been verified with Claude Code; Codex, Copilot and Cursor have only been tested with simulated requests.
+
+## Features
+
+- **Activity:** commands, files read, changed or deleted, and their results
+- **Processes:** everything an agent is running, with a button to stop the whole process tree
+- **Folders and permissions:** where agents work, and what they can and cannot access
+- **Protection:** a window with **Nega** (Deny) and **Acconsenti** (Allow) before risky actions. No answer within 2 minutes means deny
+- **Disk check:** spots files that disappear without any command declaring it
+
+## Install
+
+Download the package for your system from [Releases](https://github.com/anvex2012/vision-ai/releases/latest):
+
+| System | File |
+|---|---|
+| macOS | `.dmg` (Apple Silicon or Intel) |
+| Windows | `.exe` |
+| Linux | `.deb` or `.tar.gz` |
+
+Packages are not signed with a developer certificate, so macOS and Windows may warn you or block the first launch.
+
+Protection is off by default. Turn it on with **Attiva protezione** on the first screen. In Codex, you must also approve the hook with `/hooks`.
+
+## How protection works
+
+Vision AI adds a hook to each agent's settings. The agent runs it before every action, and it asks the app when an action needs your consent. If the app is closed, the hook starts it. If anything fails, the action is denied.
+
+| Agent | File changed |
+|---|---|
+| Claude Code | `~/.claude/settings.json` |
+| Codex | `~/.codex/hooks.json` |
+| Copilot | `~/.copilot/hooks/vision-ai.json` |
+| Cursor | `~/.cursor/hooks.json` |
+
+An existing file is backed up once with the extension `.prima-di-vision-ai`. Vision AI keeps its own data in `~/.vision-ai`.
+
+**Turn protection off before you uninstall the app or delete `~/.vision-ai`.** Otherwise the hooks stay in place and can block your agents.
+
+## Development
+
+Requires Node.js 22.12 or later. Native parts are compiled with Xcode Command Line Tools on macOS, a C++ compiler on Linux, or [Zig](https://ziglang.org) (`pip install ziglang`) on Windows.
+
+```sh
+npm install
+npx install-electron
+npm start                              # build and run
+npm run build:native && npm test       # tests
+npm run package                        # package for this system
+npm run package:all                    # all systems, from a Mac with Zig
+```
+
+| Folder | Language | Purpose |
+|---|---|---|
+| `app/` | JavaScript (Electron) | Windows, tray icon, notifications |
+| `ui/` | React | Interface and consent window |
+| `core/` | JavaScript | Agent logs, command analysis, rules, hook |
+| `core/python/` | Python | Inspects Python scripts without running them |
+| `native/*.cpp` | C++ | Watches and stops processes |
+| `native/signal.S` | Assembly | Signals a whole process tree quickly on macOS and Linux |
+
+## Limitations
+
+- Vision AI is a safety aid, not a sandbox. Obfuscated code and compiled programs can escape the analysis.
+- Once you allow a script, what it does next is not blocked. You can still stop its process.
+- At the default level, deletions inside system temporary folders do not ask for consent.
+- File reads made inside a script are not visible.
+- The disk check works only while the app is open, and skips folders such as `node_modules` and `.git`.
+- On Windows and Linux, processes that last less than about 80 ms can be missed. Windows does not show open files.
+- On Linux with Wayland, the consent window may not stay above other windows.
+- Recognized secrets are redacted, but not every secret is guaranteed to be caught.
+- AI tools used in a browser are not covered.
+
+## License
+
+[MIT](LICENSE) © 2026 anvex2012

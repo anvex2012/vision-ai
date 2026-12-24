@@ -1,0 +1,7 @@
+node_modules/
+build/
+dist/
+release/
+__pycache__/
+.DS_Store
+.claude/
