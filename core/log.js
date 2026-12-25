@@ -32,6 +32,17 @@ export function select(list, { from = -Infinity, to = Infinity, agent, types, q 
   return out.sort((a, b) => a.ts - b.ts);
 }
 
+// Giorni e ore di un elenco in ordine di tempo: dove cominciano e quante voci hanno. Le ore sono [ora, inizio, quante].
+export function calendar(list) {
+  const days = []; let day = null; let hour = null; let dayEnd = -Infinity; let hourEnd = -Infinity;
+  list.forEach(({ ts }, i) => {
+    if (ts >= dayEnd) { const d = new Date(ts); const start = d.setHours(0, 0, 0, 0); dayEnd = d.setDate(d.getDate() + 1); hourEnd = -Infinity; days.push(day = { ts: start, from: i, count: 0, hours: [] }); }
+    if (ts >= hourEnd) { const d = new Date(ts); const h = d.getHours(); hourEnd = d.setMinutes(60, 0, 0); if (hourEnd <= ts) hourEnd = ts + 1; if (hour && day.hours.at(-1) === hour && hour[0] === h) { /* ora ripetuta al cambio d'orario */ } else day.hours.push(hour = [h, i, 0]); }
+    day.count++; hour[2]++;
+  });
+  return days;
+}
+
 const cut = (s, n) => (s.length > n ? [s.slice(0, n), true] : [s, false]);
 // Una voce per l'interfaccia: solo l'inizio dei testi lunghi, il resto si carica su richiesta.
 export function entry(e, { servers = [], live } = {}) {

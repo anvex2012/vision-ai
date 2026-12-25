@@ -21,7 +21,7 @@ export function cut(s, n, end = false) { if (n <= 0) return ''; if (s.length > n
 export function fit(s, n, align = 'left') { const t = cut(s, n, align === 'path'); const pad = ' '.repeat(Math.max(0, n - width(t))); return align === 'right' ? pad + t : t + pad; }
 
 export const spansWidth = (l) => l.reduce((n, [t]) => n + width(t), 0);
-export function clip(l, n) { const out = []; for (const [t, style] of l) { if (n <= 0) break; const c = cut(t, n); out.push([c, style]); n -= width(c); } return out; }
+export function clip(l, n) { const out = []; for (const [t, style] of l) { if (n <= 0) break; const c = t.trim() ? cut(t, n) : t.slice(0, n); out.push([c, style]); n -= width(c); } return out; }
 // Manda a capo un testo lungo.
 export function wrap(s, n) { const out = []; do { const t = take(s, n) || [...s].slice(0, 1).join(''); out.push(t); s = s.slice(t.length); } while (s); return out; }
 
@@ -33,18 +33,19 @@ function near([r, g, b]) { // la tinta più vicina tra le 256 del terminale
   const steps = [0, 95, 135, 175, 215, 255]; const at = (v) => steps.reduce((a, x, i) => (Math.abs(x - v) < Math.abs(steps[a] - v) ? i : a), 0); const c = [r, g, b].map(at); const grey = Math.min(23, Math.max(0, Math.round(((r + g + b) / 3 - 8) / 10)));
   const far = (x) => (x[0] - r) ** 2 + (x[1] - g) ** 2 + (x[2] - b) ** 2; return far(c.map((i) => steps[i])) <= far(Array(3).fill(8 + grey * 10)) ? 16 + 36 * c[0] + 6 * c[1] + c[2] : 232 + grey;
 }
+// «on-» colora lo sfondo: riempie anche lo spazio tra le righe, che i caratteri a blocco lasciano vuoto.
 // depth: 0 testo semplice, 1 solo grassetto, 4 colori del terminale, 8 e 24 colori dell'app. Se lo sfondo non è noto si usano quelli del terminale.
 export function theme({ depth = 0, dark } = {}) {
   const code = (word) => {
-    if (!depth) return null; if (word === 'bold') return '1'; if (depth === 1) return word === 'sel' ? '7' : null; if (!COLORS[word]) return null; if (depth === 4 || dark === undefined) return BASIC[word];
-    const c = rgb(COLORS[word][dark ? 1 : 0]); return `${word === 'sel' ? 48 : 38};${depth === 24 ? `2;${c.join(';')}` : `5;${near(c)}`}`;
+    if (!depth) return null; if (word === 'bold') return '1'; const under = word === 'sel' || word.startsWith('on-'); word = word.replace('on-', ''); if (depth === 1) return word === 'sel' ? '7' : null; if (!COLORS[word]) return null; if (depth === 4 || dark === undefined) return under && word !== 'sel' ? String(Number(BASIC[word]) + 10) : BASIC[word];
+    const c = rgb(COLORS[word][dark ? 1 : 0]); return `${under ? 48 : 38};${depth === 24 ? `2;${c.join(';')}` : `5;${near(c)}`}`;
   };
   const known = new Map(); return (style) => { if (!style) return ''; if (!known.has(style)) known.set(style, style.split(' ').map(code).filter(Boolean).join(';')); return known.get(style); };
 }
 // Riga pronta da scrivere, lunga esattamente n posti. Con n = 0 resta della sua lunghezza.
-// pad e w: colonna centrata dentro la finestra; lo sfondo della riga scelta non ne esce.
+// pad e w: colonna centrata dentro la finestra. back: sfondo della riga scelta, tra from e to.
 export function paint(l, n, look) {
-  if (l.pad) return ' '.repeat(l.pad) + paint(Object.assign([...l], { back: l.back }), l.w, look) + ' '.repeat(Math.max(0, n - l.pad - l.w));
-  const back = l.back ? look(l.back) : ''; const parts = n ? clip(l, n) : l; if (n) parts.push([' '.repeat(Math.max(0, n - spansWidth(parts)))]);
-  return parts.map(([t, style]) => { const c = [back, look(style)].filter(Boolean).join(';'); return c && t ? `\u001b[${c}m${t}\u001b[0m` : t; }).join('');
+  if (l.pad) return ' '.repeat(l.pad) + paint(Object.assign([...l], { back: l.back, from: l.from, to: l.to }), l.w, look) + ' '.repeat(Math.max(0, n - l.pad - l.w));
+  const back = l.back ? look(l.back) : ''; const from = l.from ?? 0; const to = l.to ?? Infinity; const parts = n ? clip(l, n) : l; if (n) parts.push([' '.repeat(Math.max(0, n - spansWidth(parts)))]); let x = 0;
+  return parts.map(([t, style]) => { const c = [x >= from && x < to ? back : '', look(style)].filter(Boolean).join(';'); x += back ? width(t) : 0; if (style?.includes('on-') && look(/on-\w+/.exec(style)[0])) t = t.replace(/[█┃]/g, ' '); return c && t ? `\u001b[${c}m${t}\u001b[0m` : t; }).join('');
 }

@@ -60,6 +60,8 @@ On macOS and Linux, install it from the app: **Protezione**, then **Comando per 
 | `vision scarica [file]` | Saves the log of the last 7 days. `--giorni 30`, `--tutto` and `--json` are available |
 | `vision aiuto` | All commands and options |
 
+In the full-screen view, scroll with the arrow keys, the trackpad or the mouse wheel. The log goes back to its first entry: press `-` and `+` to move by day, or click a day or an hour under **Cronologia** when the window is at least 150 columns wide. Press `?` for all keys. To select text, hold `fn` in Apple Terminal, `alt` in iTerm2 or `shift` in most other terminals.
+
 `vision stato`, `vision log` and `vision processi` accept `--json` for use in scripts.
 
 You cannot approve actions or reduce protection from the terminal alone: an agent could do that too. The consent window in the app always has the last word.

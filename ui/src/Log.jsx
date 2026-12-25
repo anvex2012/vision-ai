@@ -1,6 +1,6 @@
 // Created by anvex2012
-import { Fragment, memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ArrowDown, Download } from 'lucide-react';
+import { Fragment, memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ArrowUp, Download } from 'lucide-react';
 import { AGENT, ANSWER, SERVER, STATUS, VERB, call, clock, day, many, num, short } from './lib.js';
 import { Empty, Head } from './ui.jsx';
 
@@ -71,15 +71,14 @@ function Save({ box, filters, messages, first, onSaved }) {
 export function LogView() {
   const [text, setText] = useState(''); const [agent, setAgent] = useState(''); const [types, setTypes] = useState(USUAL); const [limit, setLimit] = useState(PAGE); const [until, setUntil] = useState(null); const [saved, setSaved] = useState(null);
   const q = useDeferredValue(text.trim()); const { data, error } = useLog({ q, agent, types, limit, ...(until && { until }) }); const list = types.length ? data?.entries ?? [] : [];
-  const box = useRef(null); const sheet = useRef(null); const top = useRef(0); const keep = useRef(null); const newest = useRef(null); newest.current = list.at(-1)?.ts ?? null;
+  const rows = useMemo(() => [...list].reverse(), [data, types.length]); // le più recenti in alto
+  const box = useRef(null); const sheet = useRef(null); const newest = useRef(null); newest.current = list.at(-1)?.ts ?? null;
   const hold = useCallback(() => setUntil((u) => u ?? newest.current), []); const live = () => { setUntil(null); setLimit(PAGE); };
   const pick = (fn) => { fn(); live(); };
-  // Dal vivo resta in fondo; quando si caricano voci precedenti la lettura non si sposta.
-  useLayoutEffect(() => { const b = box.current; if (!b) return; if (keep.current !== null) { b.scrollTop = b.scrollHeight - keep.current; keep.current = null; } else if (until === null) b.scrollTop = b.scrollHeight; top.current = b.scrollTop; }, [data, until]);
-  // Dal vivo resta in fondo anche quando cambia la dimensione della finestra.
-  useEffect(() => { if (until !== null) return undefined; const b = box.current; const o = new ResizeObserver(() => { b.scrollTop = b.scrollHeight; top.current = b.scrollTop; }); o.observe(b); return () => o.disconnect(); }, [until]);
-  const scroll = () => { const b = box.current; const end = b.scrollHeight - b.scrollTop - b.clientHeight < 24; if (end && until !== null) live(); else if (!end && until === null && b.scrollTop < top.current - 2) hold(); top.current = b.scrollTop; };
-  const older = () => { keep.current = box.current.scrollHeight - box.current.scrollTop; hold(); setLimit((n) => Math.min(n + 500, 5000)); };
+  // Dal vivo resta in cima; scendendo si ferma, tornando su riparte.
+  useLayoutEffect(() => { if (until === null && box.current) box.current.scrollTop = 0; }, [data, until]);
+  const scroll = () => { const start = box.current.scrollTop < 24; if (start && until !== null) live(); else if (!start && until === null) hold(); };
+  const older = () => { hold(); setLimit((n) => Math.min(n + 500, 5000)); };
   const usual = types.length === USUAL.length && USUAL.every((t) => types.includes(t)); const filters = q || agent || !usual ? { ...(q && { q }), ...(agent && { agent }), types } : null; let last = '';
   return (
     <div className="column">
@@ -91,11 +90,11 @@ export function LogView() {
       {error || data?.error ? <p role="alert" className="notice warn">{error ? `Log non disponibile: ${error}` : `Il log non viene salvato sul disco: ${data.error}`}</p> : data?.full ? <p className="notice warn">Oggi ci sono stati troppi processi: i nuovi non vengono più registrati fino a domani.</p> : null}
       <div className="console" ref={box} onScroll={scroll} role="log" aria-live="off" aria-label="Log del terminale" tabIndex={0}>
         {!data ? null : !types.length ? <Empty>Scegli almeno un tipo di voce.</Empty> : !list.length ? <Empty>{!data.ready ? 'Leggo i registri delle IA…' : filters ? 'Nessuna voce con questi filtri.' : 'Ancora nessuna attività.'}</Empty> : <>
+          {rows.map((e) => { const d = day(e.ts); const head = d !== last; last = d; return <Fragment key={e.id}>{head ? <h2 className="day">{d}</h2> : null}<Line e={e} onHold={hold} /></Fragment>; })}
           {data.total > list.length ? limit < 5000 ? <button className="link older" onClick={older}>{`Mostra le precedenti (${num(data.total - list.length)})`}</button> : <p className="muted older">Per vedere le voci più vecchie usa i filtri o scarica il log.</p> : null}
-          {list.map((e) => { const d = day(e.ts); const head = d !== last; last = d; return <Fragment key={e.id}>{head ? <h2 className="day">{d}</h2> : null}<Line e={e} onHold={hold} /></Fragment>; })}
         </>}
       </div>
-      <footer className="status"><span role="status">{until === null ? <><i className="dot live" />Dal vivo</> : <><i className="dot" />In pausa</>}</span>{until === null ? null : <button className="plain with-icon" onClick={live}><ArrowDown size={14} strokeWidth={2.2} aria-hidden />{data?.newer ? `Vai agli ultimi (${many(data.newer, 'nuova voce', 'nuove voci')})` : 'Vai agli ultimi'}</button>}
+      <footer className="status"><span role="status">{until === null ? <><i className="dot live" />Dal vivo</> : <><i className="dot" />In pausa</>}</span>{until === null ? null : <button className="plain with-icon" onClick={live}><ArrowUp size={14} strokeWidth={2.2} aria-hidden />{data?.newer ? `Vai agli ultimi (${many(data.newer, 'nuova voce', 'nuove voci')})` : 'Vai agli ultimi'}</button>}
         <span className="count">{data && types.length ? `${num(data.total + data.newer)} voci${data.first ? `, conservate dal ${new Date(data.first).toLocaleDateString('it-IT', { day: 'numeric', month: 'long' })}` : ''}` : ''}</span></footer>
       <Save box={sheet} filters={filters} messages={types.includes('message')} first={data?.first} onSaved={setSaved} />
     </div>

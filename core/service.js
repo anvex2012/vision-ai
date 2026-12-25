@@ -17,7 +17,7 @@ import { KNOWN, serverKind } from './hosts.js';
 import { isTemp } from './policy.js';
 import { rotate } from './tail.js';
 import { Journal } from './journal.js';
-import { TYPES, entry, exportLog, plain, select } from './log.js';
+import { TYPES, calendar, entry, exportLog, plain, select } from './log.js';
 
 const str = (v, n = 2000) => (typeof v === 'string' ? v.slice(0, n) : '');
 
@@ -79,23 +79,24 @@ export class Service extends EventEmitter {
 
   // Ogni metodo riceve un oggetto non fidato e ne controlla i campi.
   api = {
-    overview: () => {
+    overview: (q = {}) => {
       const c = this.collector; const day = new Date().setHours(0, 0, 0, 0); const all = [...this.all()].filter((e) => e.ts >= day && e.kind !== 'message'); const today = all.filter((e) => e.kind !== 'net'); const t = this.tracker; const hour = new Date().setMinutes(0, 0, 0); const hours = Array(24).fill(0); for (const e of this.all()) { const i = 23 + Math.floor((e.ts - hour) / 36e5); if (i >= 0 && i < 24 && e.kind !== 'message' && e.kind !== 'net') hours[i]++; }
       const unknown = new Map(); for (const e of this.mark(all.filter((x) => x.kind === 'net'))) if (e.server === 'unknown') unknown.set(`${e.agent}|${e.title}`, e); // una voce per server
       return {
         hours, ready: c.ready, days: c.days, total: c.events.size, watching: [...this.watcher.roots.values()].map((r) => ({ dir: r.dir, partial: r.full })), processError: this.processError ?? null, live: !!t.native,
         processes: t.agents.map((a) => ({ pid: a.pid, agent: a.agent, cwd: a.cwd, children: a.children.length })), orphans: t.orphans.length, guard: guardStatus(this.home), sessions: sessions(this.all()).slice(0, 80),
-        running: filterEvents(this.all(), { status: 'running' }).filter((e) => Date.now() - e.ts < 36e5).slice(0, 6).map(slim), alerts: filterEvents([...today.filter((e) => e.status === 'denied' || (e.kind === 'delete' && !(e.deletes.length && e.deletes.every((d) => isTemp(d.path, this.home))))), ...unknown.values()], {}).slice(0, 8).map(slim),
+        running: filterEvents(this.all(), { status: 'running' }).filter((e) => Date.now() - e.ts < 36e5).slice(0, 6).map(slim), alerts: filterEvents([...today.filter((e) => e.status === 'denied' || (e.kind === 'delete' && !(e.deletes.length && e.deletes.every((d) => isTemp(d.path, this.home))))), ...unknown.values()], {}).slice(0, Math.min(60, Math.max(8, Number(q.alerts) || 0))).map(slim),
         today: { actions: today.length, commands: today.filter((e) => e.kind === 'command').length, deletes: today.filter((e) => e.kind === 'delete' && e.status !== 'denied').length, denied: today.filter((e) => e.status === 'denied').length, unknown: unknown.size },
       };
     },
     events: (q) => { const r = filterEvents(this.all(), this.filter(q)); const n = Math.min(Math.max(Number(q.limit) || 150, 1), 1000); return { total: r.length, events: this.mark(r.slice(0, n)).map(slim) }; },
     event: (q) => { const e = this.collector.events.get(str(q.id)); if (!e) return null; const { from, src, ...rest } = this.mark([e])[0]; return rest; },
-    // Ultime voci in ordine di tempo. until ferma la vista mentre si legge: le più nuove si contano soltanto.
+    // Voci in ordine di tempo: le ultime, oppure da offset in poi. until ferma la vista mentre si legge: le più nuove si contano soltanto.
     log: (q) => {
       const all = select(this.everything(), this.rule(q)); const until = Number.isFinite(q.until) ? q.until : Infinity; let end = all.length; while (end && all[end - 1].ts > until) end--;
       const n = Math.min(Math.max(Number(q.limit) || 300, 1), 5000); const opt = { servers: readConfig(this.home).servers, live: new Set(this.tracker.running().map((e) => e.id)) }; let first = Infinity; for (const e of this.everything()) if (e.ts < first) first = e.ts;
-      return { entries: all.slice(Math.max(0, end - n), end).map((e) => entry(e, opt)), total: end, newer: all.length - end, first: Number.isFinite(first) ? first : null, ready: this.collector.ready, live: !!this.tracker.native, full: this.journal.full, error: this.journal.error ?? null };
+      const from = Math.max(0, Math.min(end - n, Number.isFinite(q.offset) ? Math.trunc(q.offset) : Infinity));
+      return { entries: all.slice(from, Math.min(end, from + n)).map((e) => entry(e, opt)), offset: from, ...(q.days === true && { days: calendar(all) }), total: end, newer: all.length - end, first: Number.isFinite(first) ? first : null, ready: this.collector.ready, live: !!this.tracker.native, full: this.journal.full, error: this.journal.error ?? null };
     },
     logFull: async (q) => { const id = str(q.id); const e = this.collector.events.get(id); if (e) { const r = await this.collector.full(e); return { ...r, output: plain(r.output), detail: plain(r.detail) }; } const p = this.journal.items.get(id) ?? this.tracker.running().find((x) => x.id === id); return p ? { detail: plain(p.cmd ?? p.detail), output: '', whole: true } : null; },
     folders: (q) => folders(filterEvents(this.all(), this.filter(q))),
