@@ -5,6 +5,7 @@ import path from 'node:path';
 import { Service } from '../core/service.js';
 import { AGENTS } from '../core/parsers.js';
 import { dayOf } from '../core/journal.js';
+import { commandState } from '../core/command.js';
 import { ask, denyAll, setup } from './alert.js';
 import { HIDDEN, autostart, setAutostart, startedHidden } from './autostart.js';
 
@@ -84,7 +85,7 @@ function menu() {
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: state, enabled: false },
     ...Object.entries({ manual: 'Manuale', auto: 'Automatica', full: 'Accesso completo' }).map(([id, label]) => ({ label, type: 'radio', checked: g.mode === id, enabled: on > 0, click: () => pick(id) })), { type: 'separator' },
-    { label: 'Apri Vision AI', click: () => open() }, { label: 'Log', click: () => open('log') }, { label: 'Cancellazioni', click: () => open('delete') }, { label: 'Rete', click: () => open('net') }, { label: 'Processi', click: () => open('process') }, { label: 'Protezione…', click: () => open('guard') }, { type: 'separator' },
+    { label: 'Apri Vision AI', click: () => open() }, { label: 'Log', click: () => open('log') }, { label: 'Cancellazioni', click: () => open('delete') }, { label: 'Rete', click: () => open('net') }, { label: 'Processi', click: () => open('process') }, { label: 'Protezione…', click: () => open('guard') }, ...(commandState().supported ? [{ label: 'Comando «vision» per il terminale…', click: () => open('command') }] : []), { type: 'separator' },
     { label: 'Apri all’accensione del computer', type: 'checkbox', checked: autostart(), enabled: app.isPackaged, click: (i) => setAutostart(i.checked) }, { type: 'separator' },
     { label: 'Esci da Vision AI', click: () => app.quit() },
   ]));
@@ -92,7 +93,7 @@ function menu() {
 
 async function start() {
   protocol.handle('app', serve); setup(); if (process.platform === 'win32') app.setAppUserModelId('local.vision-ai');
-  service = new Service({ nativeDir: NATIVE, ask, app: { command: process.env.APPIMAGE ?? process.execPath, args: app.isPackaged ? [HIDDEN] : [ROOT, HIDDEN] } }); ipcMain.handle('vision:call', call);
+  service = new Service({ nativeDir: NATIVE, ask, version: app.getVersion(), app: { command: process.env.APPIMAGE ?? process.execPath, args: app.isPackaged ? [HIDDEN] : [ROOT, HIDDEN] } }); ipcMain.handle('vision:call', call);
   const icon = nativeImage.createFromPath(path.join(ROOT, MAC ? 'assets/trayTemplate.png' : 'assets/tray.png')); if (MAC) icon.setTemplateImage(true); tray = new Tray(icon); if (!MAC) tray.on('click', () => open()); menu();
   if (!MAC) nativeTheme.on('updated', () => win?.setTitleBarOverlay({ ...colors(), height: BAR }));
   let shown = '';

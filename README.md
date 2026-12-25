@@ -15,6 +15,7 @@ The interface is currently in Italian.
 - **Folders and permissions:** where agents work, and what they can and cannot access
 - **Protection:** three modes, from asking about everything to never asking. The consent window has **Nega** (Deny) and **Acconsenti** (Allow). No answer within 2 minutes means deny
 - **Log:** everything that happens in the terminal, live: commands with their results, every process with its exit code, and connections. Includes your own terminal windows. Download the last 24 hours, 7 days or everything, as text or JSON
+- **Terminal command:** `vision` shows the same data in your terminal, with a full-screen view and commands for scripts
 - **Network:** which servers agents and their programs connect to, with a notification for unknown ones
 - **Disk check:** spots files that disappear without any command declaring it
 
@@ -44,6 +45,25 @@ Choose a mode on the first screen, under **Protezione**, or from the menu bar ic
 
 Switching to a less strict mode, or adding a known server, needs your confirmation. Settings from version 3.0.0 are kept: "risky actions only" becomes Automatic, the two stricter levels become Manual.
 
+## Terminal command
+
+On macOS and Linux, install it from the app: **Protezione**, then **Comando per il terminale**, then **Installa**. It adds a link named `vision` in a folder your terminal already searches, and never replaces an existing command. If Vision AI is closed, `vision` starts it in the background.
+
+| Command | What it does |
+|---|---|
+| `vision` | Opens the full-screen view: overview, live log, processes and protection |
+| `vision stato` | Protection, today's activity and running agents |
+| `vision log [words]` | Latest log entries. `-f` follows live, `-n` sets how many, `--completo` prints full results |
+| `vision processi`, `vision rete` | Programs started by agents, and the servers they connect to |
+| `vision modalita [name]` | Shows or changes the mode: `manuale`, `automatica`, `completo` |
+| `vision protezione [agent] [accendi\|spegni]` | Shows or changes which agents are protected |
+| `vision scarica [file]` | Saves the log of the last 7 days. `--giorni 30`, `--tutto` and `--json` are available |
+| `vision aiuto` | All commands and options |
+
+`vision stato`, `vision log` and `vision processi` accept `--json` for use in scripts.
+
+You cannot approve actions or reduce protection from the terminal alone: an agent could do that too. The consent window in the app always has the last word.
+
 ## How protection works
 
 Vision AI adds a hook to each agent's settings. The agent runs it before every action, and it asks the app when an action needs your consent. If the app is closed, the hook starts it. If anything fails, the action is denied.
@@ -57,7 +77,7 @@ Vision AI adds a hook to each agent's settings. The agent runs it before every a
 
 An existing file is backed up once with the extension `.prima-di-vision-ai`. Vision AI keeps its own data in `~/.vision-ai`.
 
-**Turn protection off before you uninstall the app or delete `~/.vision-ai`.** Otherwise the hooks stay in place and can block your agents.
+**Turn protection off and remove the `vision` command before you uninstall the app or delete `~/.vision-ai`.** Otherwise the hooks stay in place and can block your agents.
 
 ## Development
 

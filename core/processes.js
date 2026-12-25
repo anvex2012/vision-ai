@@ -40,7 +40,7 @@ const OWN = /^(?:\S*\/(?:ba|z|da)?sh (?:-\w+ )*)?'?[^']*[\\/]\.vision-ai[\\/]run
 const isLine = (p) => p.argv1 === p.cmd && /\s/.test(p.cmd ?? '');
 const index = (rows) => { const by = new Map(rows.map((p) => [p.pid, p])); const kids = new Map(); for (const p of rows) { const parent = by.get(p.ppid); if (!parent || p.pid === p.ppid || (p.epoch && parent.epoch > p.epoch + 1)) continue; if (!kids.has(p.ppid)) kids.set(p.ppid, []); kids.get(p.ppid).push(p); } return { by, kids }; };
 const elapsed = (epoch, now) => { const s = Math.max(0, Math.round(now / 1000 - epoch)); const h = Math.floor(s / 3600); const mm = String(Math.floor(s / 60) % 60).padStart(2, '0'); const ss = String(s % 60).padStart(2, '0'); return h >= 24 ? `${Math.floor(h / 24)} g ${h % 24} h` : h ? `${h}:${mm}:${ss}` : `${mm}:${ss}`; };
-const show = (p, depth, now, load) => ({ pid: p.pid, ppid: p.ppid, start: p.start, depth, elapsed: elapsed(p.epoch, now), cpu: load?.get(p.pid) ?? 0, mem: p.mem, cmd: redact(p.cmd || p.exe).slice(0, 2000), cwd: p.cwd || null, self: p.pid === process.pid });
+const show = (p, depth, now, load) => ({ pid: p.pid, ppid: p.ppid, start: p.start, depth, elapsed: elapsed(p.epoch, now), cpu: load?.get(p.pid) ?? 0, mem: p.mem, cmd: redact(tidy(String(p.cmd || p.exe || ''))).slice(0, 2000), cwd: p.cwd || null, self: p.pid === process.pid });
 
 export function buildTree(rows, now = Date.now(), load, root = agentOf) {
   const { kids } = index(rows);

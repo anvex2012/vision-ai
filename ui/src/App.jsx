@@ -21,7 +21,7 @@ export default function App() {
 
 function Shell() {
   const [view, setView] = useState('home'); const [filter, setFilter] = useState({}); const { data: o, error } = useData('overview');
-  const go = useCallback((v, f = {}) => { if (v === 'delete' || v === 'net') { f = { kind: v }; v = 'activity'; } setFilter({ ...f, at: Date.now() }); setView(v); }, []);
+  const go = useCallback((v, f = {}) => { if (v === 'delete' || v === 'net') { f = { kind: v }; v = 'activity'; } if (v === 'command') { f = { show: v }; v = 'guard'; } setFilter({ ...f, at: Date.now() }); setView(v); }, []);
   useEffect(() => window.vision.onOpen(go), [go]);
   const on = o?.guard.mode !== 'full' && !!o?.guard.agents.some((a) => a.on && a.installed);
   const count = o && { process: o.processes.reduce((n, p) => n + 1 + p.children, o.orphans) };
@@ -45,7 +45,7 @@ function Shell() {
           : view === 'process' ? <Processes />
           : view === 'folders' ? <Folders go={go} />
           : view === 'access' ? <Access />
-          : <Guard />}</Boundary>
+          : <Guard key={filter.at} show={filter.show} />}</Boundary>
       </main>
     </div>
   );

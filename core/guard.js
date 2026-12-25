@@ -15,7 +15,7 @@ export const GUARDED = ['claude', 'codex', 'copilot', 'cursor'];
 // Copia autonoma del controllo: continua a proteggere anche se l'app viene spostata o chiusa.
 export const runtimeDir = (home) => path.join(dataDir(home), 'runtime');
 const WIN = process.platform === 'win32'; const LAUNCHER = WIN ? 'vision-hook.exe' : 'vision-hook';
-const FILES = ['hook.js', 'guard.js', 'channel.js', 'policy.js', 'hosts.js', 'tail.js', 'parsers.js', 'shell.js', 'powershell.js', 'paths.js', 'scripts.js', 'python/inspect_script.py'];
+const FILES = ['hook.js', 'guard.js', 'channel.js', 'policy.js', 'hosts.js', 'tail.js', 'parsers.js', 'shell.js', 'powershell.js', 'paths.js', 'scripts.js', 'python/inspect_script.py', 'log.js', 'journal.js', 'query.js', 'cli/vision.js', 'cli/tui.js', 'cli/screen.js', 'cli/views.js', 'cli/text.js'];
 
 // app: { command, args } per avviare Vision AI quando serve mostrare un avviso ed è chiusa.
 export function deployRuntime(home, nativeDir, app) {
@@ -25,7 +25,7 @@ export function deployRuntime(home, nativeDir, app) {
     fs.mkdirSync(path.dirname(f), { recursive: true, mode: 0o700 }); const t = `${f}.${process.pid}.tmp`; fs.writeFileSync(t, data, { mode });
     try { fs.renameSync(t, f); } catch (e) { if (!WIN) throw e; const old = `${f}.${Date.now()}.vecchio`; fs.renameSync(f, old); fs.renameSync(t, f); fs.rm(old, { force: true }, () => {}); } // su Windows un programma in uso si può solo rinominare
   };
-  if (WIN) { const exe = path.join(nativeDir, LAUNCHER); if (!fs.existsSync(exe)) throw new Error('Manca vision-hook.exe. Esegui: npm run build:native'); put(`bin/${LAUNCHER}`, fs.readFileSync(exe)); } else put(`bin/${LAUNCHER}`, fs.readFileSync(path.join(import.meta.dirname, 'bin/vision-hook')), 0o700);
+  if (WIN) { const exe = path.join(nativeDir, LAUNCHER); if (!fs.existsSync(exe)) throw new Error('Manca vision-hook.exe. Esegui: npm run build:native'); put(`bin/${LAUNCHER}`, fs.readFileSync(exe)); } else put(`bin/${LAUNCHER}`, fs.readFileSync(path.join(import.meta.dirname, 'bin/vision-hook')), 0o700); if (!WIN) put('bin/vision', fs.readFileSync(path.join(import.meta.dirname, 'bin/vision')), 0o700);
   put('package.json', Buffer.from('{"type":"module"}')); put('electron', Buffer.from(process.env.APPIMAGE ?? process.execPath)); put('app.json', Buffer.from(JSON.stringify(app)));
   for (const f of FILES) put(f, fs.readFileSync(path.join(import.meta.dirname, f)));
 }

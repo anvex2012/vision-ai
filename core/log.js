@@ -11,7 +11,7 @@ import { tidy } from './shell.js';
 export { tidy };
 export const TYPES = ['command', 'file', 'process', 'net', 'tool', 'message'];
 const TYPE = { command: 'command', read: 'file', search: 'file', write: 'file', web: 'net', net: 'net', process: 'process', message: 'message' };
-const NAMES = { claude: 'Claude Code', codex: 'Codex', copilot: 'Copilot', cursor: 'Cursor', disk: 'Controllo disco', terminal: 'Terminale' };
+export const NAMES = { claude: 'Claude Code', codex: 'Codex', copilot: 'Copilot', cursor: 'Cursor', disk: 'Controllo disco', terminal: 'Terminale' };
 const VERB = { command: 'COMANDO', read: 'LEGGE', search: 'CERCA', write: 'MODIFICA', delete: 'CANCELLA', web: 'INTERNET', net: 'RETE', mcp: 'CONNETTORE', process: 'PROCESSO', message: 'MESSAGGIO' };
 const STATUS = { running: 'in corso', ok: 'riuscita', error: 'errore', denied: 'bloccata', unknown: 'non noto' };
 const GUARD = { auto: 'passata da sola', full: 'accesso completo', allow: 'acconsentita', deny: 'negata', timeout: 'negata, nessuna risposta', error: 'negata, avviso non riuscito' };
