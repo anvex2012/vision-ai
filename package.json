@@ -1,7 +1,7 @@
 {
   "name": "vision-ai",
   "productName": "Vision AI",
-  "version": "3.0.0",
+  "version": "3.2.0",
   "private": true,
   "description": "See and block what AI coding agents do on your computer, in real time (macOS, Windows, Linux)",
   "type": "module",

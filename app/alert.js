@@ -40,13 +40,14 @@ function reveal(item, height) {
   const { win } = item; const area = screen.getDisplayMatching(win.getBounds()).workArea; const h = Math.min(Math.max(Math.ceil(Number(height)) || 0, 220), Math.round(area.height * 0.8));
   win.setContentSize(WIDTH, h); if (item.shown) return; item.shown = Date.now();
   const [x] = win.getPosition(); const y = Math.round(area.y + (area.height - h) * 0.3); win.setPosition(x, y);
-  if (process.platform !== 'linux') item.dim = screen.getAllDisplays().map((d) => { // su Linux la trasparenza dipende dal desktop
+  const calm = !item.data.reasons.length; // nessun rischio trovato: si chiede senza oscurare lo schermo
+  if (process.platform !== 'linux' && !calm) item.dim = screen.getAllDisplays().map((d) => { // su Linux la trasparenza dipende dal desktop
     const w = new BrowserWindow({ ...d.bounds, show: false, frame: false, focusable: false, resizable: false, movable: false, hasShadow: false, skipTaskbar: true, enableLargerThanScreen: true, roundedCorners: false, backgroundColor: '#000000', opacity: 0.5 });
     w.setIgnoreMouseEvents(true); w.setAlwaysOnTop(true, 'pop-up-menu'); w.showInactive(); return w;
   });
   setTimeout(() => item.dim?.forEach((w) => { if (!w.isDestroyed()) w.destroy(); }), 5000);
   win.show(); win.moveTop(); win.focus(); if (MAC) { app.focus({ steal: true }); item.bounce = app.dock?.bounce('critical'); } else win.flashFrame(true);
-  if (!systemPreferences.getAnimationSettings().prefersReducedMotion) { const steps = [14, -14, 12, -12, 9, -9, 6, -6, 3, -3, 0]; item.shake = setInterval(() => { const s = steps.shift(); if (s === undefined || win.isDestroyed()) clearInterval(item.shake); else win.setPosition(x + s, y); }, 34); }
+  if (!calm && !systemPreferences.getAnimationSettings().prefersReducedMotion) { const steps = [14, -14, 12, -12, 9, -9, 6, -6, 3, -3, 0]; item.shake = setInterval(() => { const s = steps.shift(); if (s === undefined || win.isDestroyed()) clearInterval(item.shake); else win.setPosition(x + s, y); }, 34); }
 }
 
 const own = (e) => (current?.win && !current.win.isDestroyed() && e.sender === current.win.webContents && e.senderFrame === e.sender.mainFrame ? current : null);

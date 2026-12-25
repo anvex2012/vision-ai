@@ -1,10 +1,12 @@
 // Created by anvex2012
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 
-export const AGENT = { claude: 'Claude Code', codex: 'Codex', copilot: 'Copilot', cursor: 'Cursor', disk: 'Controllo disco', gemini: 'Gemini CLI', opencode: 'OpenCode', aider: 'Aider', ollama: 'Ollama', goose: 'Goose' };
-export const VERB = { read: 'Legge', search: 'Cerca', write: 'Modifica', delete: 'Cancella', command: 'Esegue', web: 'Internet', mcp: 'Connettore', other: 'Altro', message: 'Dice' };
+export const AGENT = { claude: 'Claude Code', codex: 'Codex', copilot: 'Copilot', cursor: 'Cursor', disk: 'Controllo disco', terminal: 'Terminale', gemini: 'Gemini CLI', opencode: 'OpenCode', aider: 'Aider', ollama: 'Ollama', goose: 'Goose' };
+export const VERB = { read: 'Legge', search: 'Cerca', write: 'Modifica', delete: 'Cancella', command: 'Esegue', web: 'Internet', net: 'Si connette', mcp: 'Connettore', other: 'Altro', message: 'Dice' };
 export const STATUS = { running: 'In corso', ok: 'Riuscita', error: 'Errore', denied: 'Bloccata', unknown: 'Non noto' };
-export const ANSWER = { allow: 'Acconsentita', deny: 'Negata', timeout: 'Negata: nessuna risposta', error: 'Negata: avviso non riuscito' };
+export const ANSWER = { auto: 'Passata da sola', full: 'Accesso completo', allow: 'Acconsentita', deny: 'Negata', timeout: 'Negata: nessuna risposta', error: 'Negata: avviso non riuscito' };
+
+export const SERVER = { known: 'Conosciuto', local: 'Rete locale', unknown: 'Sconosciuto' };
 
 export const num = (n) => n.toLocaleString('it-IT');
 export const many = (n, one, more) => `${num(n)} ${n === 1 ? one : more}`;

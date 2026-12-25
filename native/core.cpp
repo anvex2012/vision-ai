@@ -35,7 +35,10 @@ static std::string command(const Proc &p) {
 
 void emitProcess(const char *type, const Row &row, int root) {
   auto p = describe(row);
-  std::printf("{\"t\":\"%s\",\"pid\":%d,\"ppid\":%d,\"root\":%d,\"cmd\":%s}\n", type, row.pid, row.ppid, root, json(p ? command(*p) : "").c_str());
+  if (!p) return;  // già terminato: non c'è più nulla da leggere
+  auto arg = [&](size_t i) { return json(p->argv.size() > i ? p->argv[i] : ""); };
+  std::printf("{\"t\":\"%s\",\"pid\":%d,\"ppid\":%d,\"root\":%d,\"start\":\"%llu\",\"exe\":%s,\"argv0\":%s,\"argv1\":%s,\"cwd\":%s,\"cmd\":%s}\n", type, row.pid, row.ppid, root,
+              static_cast<unsigned long long>(row.started), json(p->exe).c_str(), arg(0).c_str(), arg(1).c_str(), json(p->cwd).c_str(), json(command(*p)).c_str());
 }
 
 namespace {
@@ -48,7 +51,9 @@ int list() {
   for (const Row &r : processTable()) {
     auto p = describe(r);
     if (!p) continue;
-    std::printf("%s{\"pid\":%d,\"ppid\":%d,\"start\":\"%llu\",\"epoch\":%.0f,\"mem\":%llu,\"cpu\":%llu,\"exe\":%s,\"argv0\":%s,\"argv1\":%s,\"cmd\":%s,\"cwd\":%s}", first ? "" : ",\n", p->pid, p->ppid,
+    if (p->tty >= 0) std::printf("%s{\"tty\":%s,", first ? "" : ",\n", p->tty ? "true" : "false");
+    else std::printf("%s{", first ? "" : ",\n");
+    std::printf("\"pid\":%d,\"ppid\":%d,\"start\":\"%llu\",\"epoch\":%.3f,\"mem\":%llu,\"cpu\":%llu,\"exe\":%s,\"argv0\":%s,\"argv1\":%s,\"cmd\":%s,\"cwd\":%s}", p->pid, p->ppid,
                 static_cast<unsigned long long>(p->started), p->epoch, static_cast<unsigned long long>(p->memory), static_cast<unsigned long long>(p->cpuMs), json(p->exe).c_str(),
                 json(p->argv.empty() ? "" : p->argv[0]).c_str(), json(p->argv.size() > 1 ? p->argv[1] : "").c_str(), json(command(*p)).c_str(), json(p->cwd).c_str());
     first = false;

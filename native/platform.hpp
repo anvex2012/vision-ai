@@ -14,6 +14,7 @@ struct Proc : Row {
   double epoch = 0;  // avvio, secondi Unix
   uint64_t memory = 0, cpuMs = 0;
   std::string exe, cwd;
+  int tty = -1;  // 1 se ha un terminale, 0 se no, -1 se non si sa
   std::vector<std::string> argv;  // su Windows: { eseguibile, riga di comando intera }
 };
 

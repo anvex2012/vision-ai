@@ -4,11 +4,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { EventEmitter } from 'node:events';
-import { NEEDLES, PARSERS } from './parsers.js';
-import { base } from './paths.js';
+import { NEEDLES, PARSERS, cleanOutput, parseWhole } from './parsers.js';
+import { base, under } from './paths.js';
+import { Tail } from './tail.js';
 
 const CHUNK = 4 * 1024 * 1024;
 const MAX_EVENTS = 30000;
+const PASSED = ['auto', 'full']; // azioni passate senza chiedere
+const CALLS = ['claude', 'copilot']; // il registro usa lo stesso identificativo della richiesta
+const NEAR = 15e3;
 
 export function sources(home = os.homedir()) {
   return [
@@ -24,7 +28,7 @@ export class Collector extends EventEmitter {
     super();
     this.sources = sources(home); this.days = days;
     this.files = new Map(); this.events = new Map(); this.perms = new Map(); this.early = new Map();
-    this.decisions = []; this.applied = new Set(); this.decisionsSize = -1; this.decisionsFile = path.join(home ?? os.homedir(), '.vision-ai/decisioni.jsonl');
+    this.decisions = []; this.pending = []; this.log = new Tail(path.join(home ?? os.homedir(), '.vision-ai/decisioni.jsonl'));
     this.ready = false; this.busy = false; this.scans = 0; this.badLines = 0;
   }
 
@@ -32,6 +36,7 @@ export class Collector extends EventEmitter {
     if (this.events.has(ev.id)) return; // le sessioni riprese copiano le righe vecchie
     this.events.set(ev.id, ev);
     const e = this.early.get(ev.id); if (e) { this.early.delete(ev.id); this.update(ev.id, e); }
+    if (!CALLS.includes(ev.agent) && !ev.guard) { const i = this.pending.findIndex((d) => this.matches(ev, d)); if (i >= 0) { const [d] = this.pending.splice(i, 1); ev.guard = d.answer; ev.why = d.reasons; } }
     if (this.events.size > MAX_EVENTS * 1.1) this.trim();
     if (this.ready) this.emit('event', ev);
   }
@@ -80,11 +85,10 @@ export class Collector extends EventEmitter {
       while (f.offset < st.size) {
         const { bytesRead } = await h.read(buf, 0, Math.min(buf.length, st.size - f.offset), f.offset);
         if (!bytesRead) break;
-        f.offset += bytesRead;
-        let start = 0; let nl;
+        let start = 0; let nl; let at = f.offset - f.rest.reduce((n, b) => n + b.length, 0); f.offset += bytesRead; // at: dove comincia la riga nel file
         while ((nl = buf.subarray(0, bytesRead).indexOf(10, start)) >= 0) {
           const part = buf.subarray(start, nl);
-          this.line(f, f.rest.length ? Buffer.concat([...f.rest, part]) : part);
+          const raw = f.rest.length ? Buffer.concat([...f.rest, part]) : part; f.ctx.at = { file, at, size: raw.length, line: f.ctx.line + 1 }; at += raw.length + 1; this.line(f, raw);
           f.rest = []; start = nl + 1;
         }
         if (start < bytesRead) f.rest.push(Buffer.from(buf.subarray(start, bytesRead)));
@@ -99,17 +103,41 @@ export class Collector extends EventEmitter {
     try { PARSERS[f.agent](o, f.ctx, this); } catch (e) { this.badLines++; if (this.badLines < 5) console.error(`Riga non interpretata (${f.agent}):`, e.message); }
   }
 
-  // Risposte date nella finestra di avviso. Un'azione negata può non comparire nel registro dell'agente.
-  async readDecisions() {
-    let s; try { const st = await fs.promises.stat(this.decisionsFile); if (st.size === this.decisionsSize) return; this.decisionsSize = st.size; s = await fs.promises.readFile(this.decisionsFile, 'utf8'); } catch { return; }
-    const min = Date.now() - this.days * 864e5; const list = [];
-    for (const l of s.split('\n')) { try { const d = JSON.parse(l); if (d.ts > min) list.push(d); } catch { /* riga vuota o incompleta */ } }
-    for (const d of list) {
-      if (this.applied.has(d.id)) continue; this.applied.add(d.id); const denied = d.answer !== 'allow'; const patch = { guard: d.answer, ...(denied && { status: 'denied' }) };
-      if (['claude', 'copilot'].includes(d.agent) && d.call) this.update(`${d.agent}:${d.call}`, patch);
-      else if (denied) this.add({ sub: false, output: '', reads: [], writes: [], scripts: [], ...d, id: `guard:${d.id}`, project: d.cwd && base(d.cwd), ...patch });
+  // Testo completo di un'azione. In memoria resta solo l'inizio: il resto si rilegge dal registro dell'IA.
+  async full(ev) {
+    const r = { detail: ev.detail ?? '', output: ev.output ?? '', whole: true }; let saved = [];
+    for (const at of new Set([ev.from, ev.src])) {
+      if (!at) continue; const f = this.files.get(at.file); let o; try { const h = await fs.promises.open(at.file, 'r'); try { const b = Buffer.alloc(at.size); await h.read(b, 0, at.size, at.at); o = JSON.parse(b.toString('utf8')); } finally { await h.close(); } } catch { r.whole = false; continue; }
+      const agent = f?.agent ?? ev.agent; const take = (id, p) => { if (id !== ev.id) return; if (p.detail) r.detail = p.detail; if (p.output) r.output = p.output; if (p.saved) saved = p.saved; };
+      try { parseWhole(agent, o, { ...f?.ctx, line: at.line, at }, { add: (e) => take(e.id, e), update: take, perm() {} }); } catch { r.whole = false; }
     }
-    this.decisions = list.reverse().slice(0, 200); if (this.ready) this.emit('event');
+    for (const p of saved) { const s = await this.saved(p); if (s !== null) r.output = s; }
+    return r;
+  }
+  // Un risultato molto lungo può stare in un file a parte. Il percorso viene da un registro scritto da un'IA: vale solo nelle sue cartelle.
+  async saved(p) {
+    if (typeof p !== 'string' || !path.isAbsolute(p)) return null;
+    try {
+      const real = await fs.promises.realpath(p); const uid = process.getuid?.(); const roots = [this.sources[0].root, ...(uid === undefined ? [] : [`/private/tmp/claude-${uid}`, `/tmp/claude-${uid}`])]; if (!(await Promise.all(roots.map((x) => fs.promises.realpath(x).catch(() => null)))).some((x) => x && under(real, x))) return null;
+      const h = await fs.promises.open(real, 'r'); try { const st = await h.stat(); if (!st.isFile()) return null; const b = Buffer.alloc(Math.min(st.size, 4e6)); await h.read(b, 0, b.length, 0); return cleanOutput(b.toString('utf8'), 1e6); } finally { await h.close(); }
+    } catch { return null; }
+  }
+
+  // Codex e Cursor non riportano l'identificativo: stessa azione, nello stesso momento.
+  matches(ev, d) { return ev.agent === d.agent && ev.title === d.title && !ev.guard && ev.kind !== 'message' && ev.ts >= d.ts - NEAR && ev.ts <= d.end + NEAR; }
+
+  // Esito di ogni controllo. Un'azione negata può non comparire nel registro dell'agente.
+  async readDecisions() {
+    const min = Date.now() - this.days * 864e5; const list = (await this.log.read()).filter((d) => d?.ts > min); if (!list.length) return;
+    let titles = null; const find = (d) => { if (!titles) { titles = new Map(); for (const e of this.events.values()) if (!CALLS.includes(e.agent)) { const k = `${e.agent}:${e.title}`; if (!titles.has(k)) titles.set(k, []); titles.get(k).push(e); } } return titles.get(`${d.agent}:${d.title}`)?.find((e) => this.matches(e, d)); };
+    for (const d of list) {
+      const denied = d.answer !== 'allow' && !PASSED.includes(d.answer); const patch = { guard: d.answer, why: d.reasons ?? [], ...(denied && { status: 'denied' }) };
+      if (CALLS.includes(d.agent) && d.call) this.update(`${d.agent}:${d.call}`, patch);
+      else if (denied) this.add({ sub: false, output: '', reads: [], writes: [], scripts: [], ...d, id: `guard:${d.id}`, project: d.cwd && base(d.cwd), ...patch });
+      else { const e = find(d); if (e) this.update(e.id, patch); else this.pending.push(d); }
+    }
+    this.pending = this.pending.slice(-2000);
+    this.decisions = [...list.filter((d) => !PASSED.includes(d.answer)).reverse(), ...this.decisions].slice(0, 200); if (this.ready) this.emit('event');
   }
 
   async tick() {

@@ -20,9 +20,15 @@ const SECRETS = [
   [/\b(sk-[\w-]{16,}|gh[pousr]_\w{16,}|github_pat_\w+|xox[abprs]-[\w-]+|AKIA[A-Z0-9]{16}|AIza[\w-]{30,}|hf_\w{20,}|eyJ[\w-]+\.[\w-]+\.[\w-]+)/g, '[segreto]'],
   [/\b(Bearer|Basic)\s+[\w.~+/=-]{8,}/gi, '$1 [segreto]'],
   [/(-----BEGIN [A-Z ]*PRIVATE KEY-----)[\s\S]*?(-----END|$)/g, '$1 [segreto] $2'],
-  [/\b([\w-]*(?:api[_-]?key|token|secret|passw(?:or)?d)["']?\s*[=:]\s*["']?)[^\s"'&,;]{6,}/gi, '$1[segreto]'],
+  [/\b([\w-]{0,100}(?:api[_-]?key|token|secret|passw(?:or)?d)["']?\s*[=:]\s*["']?)[^\s"'&,;]{6,}/gi, '$1[segreto]'],
 ];
 export const redact = (s) => SECRETS.reduce((t, [re, to]) => t.replace(re, to), String(s ?? ''));
+
+// Claude avvolge ogni comando in una lunga preparazione della shell: resta solo ciò che voleva eseguire.
+export function tidy(cmd) {
+  const m = /^(?:\S*\/)?(zsh|bash|sh) (?:-l )?-c (?:-l )?source \S*shell-snapshots[\s\S]*? && eval ([\s\S]*?)(?: < \/dev\/null)? && pwd -P >\| /.exec(cmd); if (!m) return cmd;
+  const q = /^'([\s\S]*)'$/.exec(m[2]); return `${m[1]}: ${q ? q[1].replaceAll(`'"'"'`, "'").replaceAll("'\\''", "'") : m[2]}`;
+}
 
 const name = (w) => (w ?? '').split(/[\\/]/).at(-1).replace(/\.exe$/i, '');
 

@@ -4,17 +4,20 @@ import { dirname, isAbs, isWinPath, under as inDir } from './paths.js';
 
 const allPaths = (e) => [...e.reads, ...e.writes, ...e.deletes.map((d) => d.path)];
 
+// Azione fatta con un comando di shell, anche quando cancella.
+export const inTerminal = (e) => ['command', 'delete'].includes(e.kind) && e.agent !== 'disk' && (e.kind === 'command' || !!e.scripts?.length || /^(bash|shell|exec|exec_command|local_shell|powershell)$/i.test(e.tool));
+
 export function filterEvents(events, q = {}) {
   const words = (q.q ?? '').toLowerCase().split(/\s+/).filter(Boolean); const kinds = q.kind ? q.kind.split(',') : null;
   return [...events].filter((e) => (!q.agent || e.agent === q.agent)
     && (!q.session || e.session === q.session)
-    && (!kinds || kinds.includes(e.kind) || (kinds.includes('terminal') && ['command', 'delete'].includes(e.kind) && e.agent !== 'disk' && (e.scripts.length || /^(bash|shell|exec|exec_command|powershell)$/i.test(e.tool))))
+    && (!kinds || kinds.includes(e.kind) || (kinds.includes('terminal') && inTerminal(e)))
     && (!q.status || e.status === q.status)
     && (!q.dir || (e.cwd && inDir(e.cwd, q.dir)) || allPaths(e).some((p) => inDir(p, q.dir)))
     && (!words.length || words.every((w) => `${e.title}\n${e.detail}\n${e.cwd}\n${e.deletes.map((d) => d.path).join('\n')}`.toLowerCase().includes(w))))
     .sort((a, b) => b.ts - a.ts);
 }
-export const slim = ({ detail, output, ...e }) => ({ ...e, reads: e.reads.slice(0, 5), writes: e.writes.slice(0, 5), deletes: e.deletes.slice(0, 4), deleteCount: e.deletes.length });
+export const slim = ({ detail, output, from, src, ...e }) => ({ ...e, reads: e.reads.slice(0, 5), writes: e.writes.slice(0, 5), deletes: e.deletes.slice(0, 4), deleteCount: e.deletes.length });
 
 export function sessions(events) {
   const m = new Map();

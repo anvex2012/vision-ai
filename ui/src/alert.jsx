@@ -17,8 +17,8 @@ function chime() {
 function Alert({ first }) {
   const [left, setLeft] = useState(Math.ceil((first.until - Date.now()) / 1000)); const [waiting, setWaiting] = useState(first.waiting); const [ready, setReady] = useState(false); const deny = useRef(null); const box = useRef(null); const total = first.total / 1000;
   useLayoutEffect(() => { const send = () => window.avviso.size(6 + [...box.current.children].reduce((n, x) => n + x.scrollHeight, 0)); const o = new ResizeObserver(send); o.observe(box.current); send(); deny.current.focus(); return () => o.disconnect(); }, []);
-  useEffect(() => { chime(); let last = Date.now(); const r = setTimeout(() => setReady(true), 700);
-    const t = setInterval(() => { const s = Math.max(0, Math.ceil((first.until - Date.now()) / 1000)); setLeft(s); if (Date.now() - last >= (s <= 20 ? 5000 : 20000)) { last = Date.now(); chime(); } }, 250);
+  useEffect(() => { chime(); const calm = !first.reasons.length; let last = Date.now(); const r = setTimeout(() => setReady(true), 700);
+    const t = setInterval(() => { const s = Math.max(0, Math.ceil((first.until - Date.now()) / 1000)); setLeft(s); if (Date.now() - last >= (s <= 20 ? 5000 : 20000) && (!calm || s <= 20)) { last = Date.now(); chime(); } }, 250);
     const k = (e) => { if (e.key === 'Escape') window.avviso.answer('deny'); }; addEventListener('keydown', k); const w = window.avviso.onWaiting(setWaiting); return () => { clearTimeout(r); clearInterval(t); removeEventListener('keydown', k); w(); }; }, [first]);
   const time = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
   return (

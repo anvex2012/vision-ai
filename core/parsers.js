@@ -3,6 +3,7 @@
 import os from 'node:os';
 import { base as last, resolvePath as resolve } from './paths.js';
 import { analyzeCommand, analyzeWindows, redact } from './shell.js';
+import { commandHosts, hostOf } from './hosts.js';
 
 const resolvePath = (p, cwd) => resolve(p, cwd, os.homedir());
 const analyze = (c, cwd, win) => (win ? analyzeWindows(c, cwd ?? os.homedir()) : analyzeCommand(c, cwd ?? '/'));
@@ -11,8 +12,9 @@ export const AGENTS = { claude: 'Claude Code', codex: 'Codex', copilot: 'Copilot
 
 const DENIED = /(user (doesn't want|rejected|declined)|permission (to use .+ )?(has been )?denied|operation not permitted|blocked by|rejected by user)/i;
 const text = (v) => (typeof v === 'string' ? v : Array.isArray(v) ? v.map((x) => (typeof x === 'string' ? x : x?.text ?? '')).join('\n') : v == null ? '' : JSON.stringify(v));
-const clip = (s, n) => (s.length > n ? `${s.slice(0, n)}\n… (troncato, ${s.length} caratteri)` : s);
-export const cleanOutput = (v) => redact(clip(text(v), 3000));
+let whole = false; // vero solo mentre si rilegge una riga per intero
+const clip = (s, n) => (s.length > (whole ? 1e6 : n) ? `${s.slice(0, n)}\n… (troncato, ${s.length} caratteri)` : s);
+export const cleanOutput = (v, max = 3000) => redact(clip(text(v), max));
 const uniq = (a) => [...new Set(a.filter(Boolean))];
 
 export function patchFiles(patch) {
@@ -22,7 +24,7 @@ export function patchFiles(patch) {
 }
 
 function base(agent, id, ts, ctx, { commands, raw, sources, ...extra }) {
-  return { id: `${agent}:${id}`, ts, agent, session: ctx.session, cwd: ctx.cwd ?? null, project: ctx.project ?? (ctx.cwd ? last(ctx.cwd) : null), sub: !!ctx.sub, note: '', kind: 'other', tool: '', title: '', detail: '', reads: [], writes: [], deletes: [], scripts: [], status: 'running', output: '', ...extra };
+  return { from: ctx.at, id: `${agent}:${id}`, ts, agent, session: ctx.session, cwd: ctx.cwd ?? null, project: ctx.project ?? (ctx.cwd ? last(ctx.cwd) : null), sub: !!ctx.sub, note: '', kind: 'other', tool: '', title: '', detail: '', reads: [], writes: [], deletes: [], scripts: [], status: 'running', output: '', ...extra };
 }
 
 // Salta «cd …» e le assegnazioni iniziali: il titolo deve dire cosa fa il comando.
@@ -42,7 +44,7 @@ export function commandFields(cmd, cwd, win = false) {
   return {
     kind: deletes.length ? 'delete' : 'command', title: redact(commandTitle(cmd)).slice(0, 400), detail: redact(clip(cmd, 12000)),
     reads: uniq(a.reads).slice(0, 60), writes: uniq(a.writes).slice(0, 60), deletes: deletes.slice(0, 100),
-    scripts: a.scripts.slice(0, 20).map((s) => ({ runner: s.runner, target: redact(s.target) })),
+    scripts: a.scripts.slice(0, 20).map((s) => ({ runner: s.runner, target: redact(s.target) })), hosts: commandHosts(a.commands, cmd).slice(0, 20),
   };
 }
 
@@ -51,6 +53,11 @@ const rawFields = (c, cwd, win) => { const a = analyze(c, cwd, win); return { co
 
 // Strumenti con nomi diversi ma stesso significato tra gli agenti.
 export function toolFields(name, input, cwd) {
+  const f = fields(name, input, cwd); if (f.hosts || !(f.kind === 'web' || /navigate|fetch|browse|open_?url/i.test(name))) return f;
+  let i = input; if (typeof i === 'string') { try { i = JSON.parse(i); } catch { i = {}; } }
+  const h = typeof i?.url === 'string' ? hostOf(i.url) : ''; return h ? { ...f, hosts: [h] } : f;
+}
+function fields(name, input, cwd) {
   if (typeof input === 'string' && name !== 'apply_patch') { try { input = JSON.parse(input); } catch { input = { value: input }; } }
   const i = input ?? {};
   const p = i.file_path ?? i.path ?? i.notebook_path ?? i.target_file ?? i.target_directory ?? i.paths?.[0];
@@ -108,7 +115,7 @@ export const PARSERS = {
         const out = text(b.content);
         const denied = o.permissionDecision?.decision === 'reject' || (b.is_error && DENIED.test(out.slice(0, 300)));
         const changed = (o.toolUseResult?.bashEditDiff?.files ?? []).map((f) => f.filePath);
-        sink.update(`claude:${b.tool_use_id}`, { status: denied ? 'denied' : b.is_error ? 'error' : 'ok', output: cleanOutput(b.content), end: ts, addWrites: changed });
+        sink.update(`claude:${b.tool_use_id}`, { src: ctx.at, ...(whole && { saved: [o.toolUseResult?.persistedOutputPath, o.toolUseResult?.backgroundOutputPath] }), status: denied ? 'denied' : b.is_error ? 'error' : 'ok', output: cleanOutput(b.content), end: ts, addWrites: changed });
       }
     }
   },
@@ -134,7 +141,7 @@ export const PARSERS = {
     }
     if (ctx.items) return; // le stesse azioni arrivano già come item_completed
     if (p.type === 'function_call' || p.type === 'custom_tool_call') sink.add(base('codex', p.call_id, ts, ctx, { tool: p.name, ...toolFields(p.name, p.arguments ?? p.input, ctx.cwd) }));
-    else if (p.type === 'function_call_output' || p.type === 'custom_tool_call_output') sink.update(`codex:${p.call_id}`, { status: 'ok', output: cleanOutput(p.output), end: ts });
+    else if (p.type === 'function_call_output' || p.type === 'custom_tool_call_output') sink.update(`codex:${p.call_id}`, { src: ctx.at, status: 'ok', output: cleanOutput(p.output), end: ts });
   },
 
   copilot(o, ctx, sink) {
@@ -142,7 +149,7 @@ export const PARSERS = {
     if (o.type === 'session.start') { ctx.session = d.sessionId ?? ctx.session; ctx.cwd = d.context?.cwd ?? ctx.cwd; sink.perm('copilot', ctx.session, { cwd: ctx.cwd, mode: 'chiede conferma', ts }); } else if (o.type === 'session.permissions_changed') sink.perm('copilot', ctx.session, { cwd: ctx.cwd, ts, mode: d.allowAllPermissions ? 'tutto consentito' : 'chiede conferma' });
     else if ((o.type === 'user.message' || o.type === 'assistant.message') && typeof d.content === 'string' && d.content.trim()) sink.add(message('copilot', o.id, ts, ctx, o.type === 'user.message' ? 'richiesta' : 'risposta', d.content));
     else if (o.type === 'tool.execution_start') sink.add(base('copilot', d.toolCallId, ts, ctx, { tool: d.toolName, ...toolFields(d.toolName, d.arguments, ctx.cwd) }));
-    else if (o.type === 'tool.execution_complete') sink.update(`copilot:${d.toolCallId}`, { status: d.success ? 'ok' : 'error', output: cleanOutput(d.result?.content ?? d.error?.message), end: ts });
+    else if (o.type === 'tool.execution_complete') sink.update(`copilot:${d.toolCallId}`, { src: ctx.at, status: d.success ? 'ok' : 'error', output: cleanOutput(d.result?.content ?? d.error?.message), end: ts });
     else if (o.type === 'permission.completed' && !/^approved/.test(d.result?.kind ?? 'approved')) sink.update(`copilot:${d.toolCallId}`, { status: 'denied' });
   },
 
@@ -155,3 +162,6 @@ export const PARSERS = {
     });
   },
 };
+
+// Rilegge una riga senza tagliare i testi.
+export function parseWhole(agent, o, ctx, sink) { whole = true; try { PARSERS[agent](o, ctx, sink); } finally { whole = false; } }

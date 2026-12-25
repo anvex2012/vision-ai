@@ -1,12 +1,15 @@
 // Created by anvex2012
+#include <arpa/inet.h>
 #include <libproc.h>
 #include <sys/event.h>
 #include <sys/sysctl.h>
+#include <sys/wait.h>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <mach/mach_time.h>
+#include <set>
 #include <unordered_map>
 #include "signals.hpp"
 
@@ -51,7 +54,7 @@ static std::vector<std::string> arguments(int pid) {
 std::optional<Proc> describe(const Row &row) {
   Proc p;
   static_cast<Row &>(p) = row;
-  p.epoch = static_cast<double>(row.started / 1000000ULL);
+  p.epoch = static_cast<double>(row.started) / 1e6;
   char path[PROC_PIDPATHINFO_MAXSIZE];
   if (proc_pidpath(row.pid, path, sizeof path) > 0) p.exe = path;
   proc_taskinfo t{};
@@ -62,7 +65,39 @@ std::optional<Proc> describe(const Row &row) {
   proc_vnodepathinfo v{};
   if (proc_pidinfo(row.pid, PROC_PIDVNODEPATHINFO, 0, &v, sizeof v) == static_cast<int>(sizeof v)) p.cwd = v.pvi_cdir.vip_path;
   p.argv = arguments(row.pid);
+  if (auto b = info(row.pid)) p.tty = b->pbi_flags & PROC_FLAG_CONTROLT ? 1 : 0;
   return p;
+}
+
+// Server remoti a cui un processo è collegato o sta cercando di collegarsi, senza quelli su questo computer.
+static std::set<std::pair<std::string, int>> remotes(int pid) {
+  std::set<std::pair<std::string, int>> out;
+  int size = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nullptr, 0);
+  if (size <= 0) return out;
+  std::vector<proc_fdinfo> fds(static_cast<size_t>(size) / sizeof(proc_fdinfo) + 16);
+  size = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, fds.data(), static_cast<int>(fds.size() * sizeof(proc_fdinfo)));
+  if (size <= 0) return out;
+  fds.resize(static_cast<size_t>(size) / sizeof(proc_fdinfo));
+  for (const auto &f : fds) {
+    if (f.proc_fdtype != PROX_FDTYPE_SOCKET) continue;
+    socket_fdinfo s{};
+    if (proc_pidfdinfo(pid, f.proc_fd, PROC_PIDFDSOCKETINFO, &s, sizeof s) != static_cast<int>(sizeof s)) continue;
+    const in_sockinfo *in = s.psi.soi_kind == SOCKINFO_TCP ? &s.psi.soi_proto.pri_tcp.tcpsi_ini : s.psi.soi_kind == SOCKINFO_IN ? &s.psi.soi_proto.pri_in : nullptr;
+    int port = in ? ntohs(static_cast<uint16_t>(in->insi_fport)) : 0;
+    if (!port) continue;
+    char ip[INET6_ADDRSTRLEN] = "";
+    if (in->insi_vflag & INI_IPV4) {
+      const in_addr &a = in->insi_faddr.ina_46.i46a_addr4;
+      if (ntohl(a.s_addr) >> 24 == 127 || !a.s_addr) continue;
+      inet_ntop(AF_INET, &a, ip, sizeof ip);
+    } else {
+      const in6_addr &a = in->insi_faddr.ina_6;
+      if (IN6_IS_ADDR_LOOPBACK(&a) || IN6_IS_ADDR_UNSPECIFIED(&a)) continue;
+      inet_ntop(AF_INET6, &a, ip, sizeof ip);
+    }
+    out.emplace(ip, port);
+  }
+  return out;
 }
 
 // kqueue avvisa nell'istante in cui un processo ne crea un altro, cambia programma o termina.
@@ -76,13 +111,15 @@ class Watcher {
     EV_SET(&in, STDIN_FILENO, EVFILT_READ, EV_ADD, 0, 0, nullptr);
     kevent(kq_, &in, 1, nullptr, 0, nullptr);
     struct kevent ev[64];
+    const timespec tick{0, 150000000};  // le connessioni non hanno avvisi: si controllano ogni 150 ms
     for (;;) {
-      int n = kevent(kq_, nullptr, 0, ev, 64, nullptr);
+      int n = kevent(kq_, nullptr, 0, ev, 64, known_.empty() ? nullptr : &tick);
       if (n < 0) { if (errno == EINTR) continue; return 1; }
       for (int i = 0; i < n; i++) {
         if (ev[i].filter == EVFILT_READ) { if (!commands()) return 0; }
-        else process(static_cast<int>(ev[i].ident), ev[i].fflags);
+        else process(static_cast<int>(ev[i].ident), ev[i].fflags, static_cast<int>(ev[i].data));
       }
+      connections();
       std::fflush(stdout);
     }
   }
@@ -103,25 +140,57 @@ class Watcher {
     if (n <= 0) return false;  // Vision AI è chiuso
     pending_.append(buf, static_cast<size_t>(n));
     for (size_t nl; (nl = pending_.find('\n')) != std::string::npos; pending_.erase(0, nl + 1))
-      if (pending_[0] == '+') if (int pid = std::atoi(pending_.c_str() + 1); pid > 1) add(pid, pid);
+      if (pending_[0] == '+') if (int pid = std::atoi(pending_.c_str() + 1); pid > 1) follow(pid, pid);
     return true;
   }
-  void add(int pid, int root) {
+  // Un'IA aperta da un terminale già seguito diventa una radice propria, con tutto ciò che ha avviato.
+  void follow(int pid, int root) {
+    auto it = known_.find(pid);
+    if (it == known_.end()) { add(pid, root, "here"); return; }
+    if (it->second == root || (pid != root && it->second == pid)) return;
+    it->second = root;
+    for (pid_t c : children(pid)) follow(c, root);
+  }
+  // Chi usa posix_spawn fa nascere il figlio con il programma già avviato: NOTE_EXEC non arriva mai
+  // e l'avvio va segnalato qui. Se arrivano entrambi, l'app riconosce che è lo stesso processo.
+  void add(int pid, int root, const char *type) {
     if (pid == excluded_ || pid == getpid() || !known_.emplace(pid, root).second) return;
     struct kevent e;
-    EV_SET(&e, pid, EVFILT_PROC, EV_ADD | EV_CLEAR, NOTE_FORK | NOTE_EXEC | NOTE_EXIT, 0, nullptr);
-    if (kevent(kq_, &e, 1, nullptr, 0, nullptr) != 0) { known_.erase(pid); return; }
-    for (pid_t c : children(pid)) add(c, root);
+    EV_SET(&e, pid, EVFILT_PROC, EV_ADD | EV_CLEAR, NOTE_FORK | NOTE_EXEC | NOTE_EXIT | NOTE_EXITSTATUS, 0, nullptr);
+    if (kevent(kq_, &e, 1, nullptr, 0, nullptr) != 0) {  // il codice di uscita può non essere permesso
+      EV_SET(&e, pid, EVFILT_PROC, EV_ADD | EV_CLEAR, NOTE_FORK | NOTE_EXEC | NOTE_EXIT, 0, nullptr);
+      if (kevent(kq_, &e, 1, nullptr, 0, nullptr) != 0) { known_.erase(pid); return; }
+    }
+    if (pid != root) if (auto b = info(pid); b && b->pbi_flags & PROC_FLAG_EXEC) if (auto r = processRow(pid)) emitProcess(type, *r, root);
+    for (pid_t c : children(pid)) add(c, root, type);
   }
-  void process(int pid, uint32_t flags) {
+  void process(int pid, uint32_t flags, int status) {
     auto it = known_.find(pid);
     if (it == known_.end()) return;
     int root = it->second;
-    if (flags & NOTE_FORK) for (pid_t c : children(pid)) add(c, root);
+    if (flags & NOTE_FORK) for (pid_t c : children(pid)) add(c, root, "exec");
     if (flags & NOTE_EXEC) if (auto r = processRow(pid)) emitProcess("exec", *r, root);
-    if (flags & NOTE_EXIT) { std::printf("{\"t\":\"exit\",\"pid\":%d,\"root\":%d}\n", pid, root); known_.erase(pid); }
+    if (flags & NOTE_EXIT) {
+      std::printf("{\"t\":\"exit\",\"pid\":%d,\"root\":%d", pid, root);
+      if (flags & NOTE_EXITSTATUS) std::printf(WIFSIGNALED(status) ? ",\"signal\":%d" : ",\"code\":%d", WIFSIGNALED(status) ? WTERMSIG(status) : WEXITSTATUS(status));
+      std::puts("}"); known_.erase(pid); open_.erase(pid); }
+  }
+  void connections() {
+    timespec t{};
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    int64_t now = t.tv_sec * 1000LL + t.tv_nsec / 1000000;
+    if (now - last_ < 140) return;
+    last_ = now;
+    for (const auto &[pid, root] : known_) {
+      auto found = remotes(pid);
+      auto &old = open_[pid];
+      for (const auto &c : found) if (!old.count(c)) std::printf("{\"t\":\"net\",\"pid\":%d,\"root\":%d,\"ip\":%s,\"port\":%d}\n", pid, root, json(c.first).c_str(), c.second);
+      old = std::move(found);
+    }
   }
   int excluded_, kq_;
+  int64_t last_ = 0;
+  std::unordered_map<int, std::set<std::pair<std::string, int>>> open_;
   std::string pending_;
   std::unordered_map<int, int> known_;
 };

@@ -2,8 +2,13 @@
 // Decide quali azioni richiedono il consenso.
 import os from 'node:os';
 import { isAbs, under } from './paths.js';
+import { codeHosts, commandHosts, serverKind } from './hosts.js';
 
-export const LEVELS = { risky: 0, commands: 1, all: 2 };
+// Dalla meno alla più severa.
+export const MODES = { full: 0, auto: 1, manual: 2 };
+export const isMode = (m) => Object.hasOwn(MODES, m);
+// I livelli delle versioni precedenti non diventano mai meno severi.
+export const modeOf = (c) => (isMode(c?.mode) ? c.mode : c?.mode === undefined && ['commands', 'all'].includes(c?.level) ? 'manual' : 'auto');
 const SENSITIVE = /(^|[\s"'=:/\\~])(\.ssh|\.aws|\.gnupg|\.netrc|\.env(\.(?!example|sample|template)[\w-]+)?|\.zsh_history|\.bash_history|id_(rsa|ed25519|ecdsa)|auth\.json|Library\/(Keychains|Messages|Cookies|Mail)|Microsoft[\\/](Credentials|Protect|Vault)|\.local\/share\/keyrings)(?=$|[\s"';|&/\\)])/i;
 const GUARD = /\.vision-ai\b|vision-hook|vision-core\b|\.claude[\\/]+settings|\.codex[\\/]+(hooks|config)|\.copilot[\\/]+hooks|\.cursor[\\/]+hooks/i;
 const DANGER = {
@@ -20,7 +25,7 @@ export function isTemp(p, home = os.homedir()) {
   return strictly(`${home}/AppData/Local/Temp`) || (['/tmp', '/private/tmp', '/var/tmp', os.tmpdir(), `/private${os.tmpdir()}`].some(strictly) && !under(p, home));
 }
 
-export function assess(f, cwd, level = 'risky', home = os.homedir()) {
+export function assess(f, cwd, mode = 'auto', home = os.homedir(), servers = []) {
   f = { reads: [], writes: [], deletes: [], ...f };
   const reasons = new Set(); const command = f.commands !== undefined;
   const del = f.deletes.filter((d) => !isAbs(d.path) || !isTemp(d.path, home));
@@ -43,6 +48,7 @@ export function assess(f, cwd, level = 'risky', home = os.homedir()) {
   if (GUARD.test(command ? text : [...f.writes, ...f.deletes.map((d) => d.path)].join('\n'))) reasons.add('Può modificare la protezione di Vision AI');
   const own = [`${home}/.claude/projects`, `${home}/.claude/plans`];
   if (cwd && f.writes.some((p) => !under(p, cwd) && !isTemp(p, home) && !own.some((d) => under(p, d)))) reasons.add('Scrive fuori dalla cartella del progetto');
-  const ask = reasons.size > 0 || LEVELS[level] >= 2 || (LEVELS[level] === 1 && ['command', 'delete', 'write', 'mcp'].includes(f.kind));
+  for (const h of new Set([...(f.hosts ?? []), ...commandHosts(f.commands, f.raw), ...codeHosts(f.scriptText)])) if (serverKind(h, servers) === 'unknown') reasons.add(h === '?' ? 'Si collega a un server che non si può leggere dal comando' : `Si collega a un server sconosciuto: ${h}`);
+  const ask = mode === 'manual' || (mode !== 'full' && reasons.size > 0);
   return { ask, reasons: [...reasons] };
 }

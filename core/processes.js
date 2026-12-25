@@ -5,7 +5,8 @@ import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import { promisify } from 'node:util';
 import { base } from './paths.js';
-import { redact } from './shell.js';
+import { redact, tidy } from './shell.js';
+import { cleanIp } from './hosts.js';
 
 const run = promisify(execFile); const WIN = process.platform === 'win32'; const LINUX = process.platform === 'linux';
 const OPT = { maxBuffer: 32e6, timeout: 15000, windowsHide: true, env: { ...process.env, LC_ALL: 'C' } };
@@ -30,60 +31,101 @@ export function agentOf(p) {
   const script = isLine(p) ? /^(?:"[^"]*"|\S+)\s+(?:"([^"]*)"|(\S+))/.exec(p.argv1)?.slice(1).find(Boolean) ?? '' : p.argv1 ?? '';
   return KNOWN[clean(script)] ?? PACKAGES.find(([re]) => re.test(script))?.[1] ?? null;
 }
+const FLAGS = '(?: (?:-(?![a-z]*c)[a-z]+|--login|--init-file \\S+))*$'; const START = '^(?:"[^"]*[\\\\/]|-|[^\\s"]*[\\\\/])?';
+const SHELL = new RegExp(`${START}(?:zsh|bash|fish|ksh|tcsh|nu|pwsh|powershell|cmd)(?:\\.exe)?"?${FLAGS}`, 'i'); const SH = new RegExp(`${START}sh${FLAGS}`, 'i');
+// Una finestra di terminale aperta dall'utente: una shell senza comandi da eseguire.
+export const isShell = (p) => p.tty !== false && (SHELL.test(p.cmd ?? '') || (p.tty === true && SH.test(p.cmd ?? '')));
+// Il controllo di Vision AI, lanciato prima di ogni azione, non è un'azione. Vale solo la riga esatta: nominarlo non nasconde nulla.
+const OWN = /^(?:\S*\/(?:ba|z|da)?sh (?:-\w+ )*)?'?[^']*[\\/]\.vision-ai[\\/]runtime[\\/]bin[\\/]vision-hook(?:\.exe)?'? (?:claude|codex|copilot|cursor)$/; const HIDDEN = 'vision';
 const isLine = (p) => p.argv1 === p.cmd && /\s/.test(p.cmd ?? '');
 const index = (rows) => { const by = new Map(rows.map((p) => [p.pid, p])); const kids = new Map(); for (const p of rows) { const parent = by.get(p.ppid); if (!parent || p.pid === p.ppid || (p.epoch && parent.epoch > p.epoch + 1)) continue; if (!kids.has(p.ppid)) kids.set(p.ppid, []); kids.get(p.ppid).push(p); } return { by, kids }; };
 const elapsed = (epoch, now) => { const s = Math.max(0, Math.round(now / 1000 - epoch)); const h = Math.floor(s / 3600); const mm = String(Math.floor(s / 60) % 60).padStart(2, '0'); const ss = String(s % 60).padStart(2, '0'); return h >= 24 ? `${Math.floor(h / 24)} g ${h % 24} h` : h ? `${h}:${mm}:${ss}` : `${mm}:${ss}`; };
 const show = (p, depth, now, load) => ({ pid: p.pid, ppid: p.ppid, start: p.start, depth, elapsed: elapsed(p.epoch, now), cpu: load?.get(p.pid) ?? 0, mem: p.mem, cmd: redact(p.cmd || p.exe).slice(0, 2000), cwd: p.cwd || null, self: p.pid === process.pid });
 
-export function buildTree(rows, now = Date.now(), load) {
+export function buildTree(rows, now = Date.now(), load, root = agentOf) {
   const { kids } = index(rows);
-  return rows.filter(agentOf).map((a) => {
+  return rows.filter(root).map((a) => {
     const children = []; const walk = (pid, d) => { if (pid === process.pid) return; for (const c of kids.get(pid) ?? []) { if (agentOf(c) || children.length >= 500) continue; children.push(show(c, d, now, load)); walk(c.pid, d + 1); } }; walk(a.pid, 0);
-    return { ...show(a, 0, now, load), agent: agentOf(a), children };
+    return { ...show(a, 0, now, load), agent: agentOf(a) ?? 'terminal', children };
   });
 }
 
 export class ProcessTracker {
-  constructor(bin) { this.bin = bin; this.seen = new Map(); this.ended = []; this.agents = []; this.orphans = []; this.live = new Map(); this.usage = new Map(); this.native = null; }
-  update(rows, now = Date.now()) {
+  // onEnd(voce) riceve ogni processo terminato; resume(pid, avvio) ritrova una voce rimasta aperta da prima.
+  constructor(bin) { this.bin = bin; this.ended = []; this.agents = []; this.shells = []; this.orphans = []; this.live = new Map(); this.owners = new Map(); this.usage = new Map(); this.native = null; this.turn = 0; this.gone = new Map(); }
+
+  own(pid, agent, now) { this.owners.set(pid, { agent, at: now }); return agent; }
+  // Apre la voce di un processo. Se lo stesso processo cambia programma, chiude quella precedente.
+  open(p, agent, now, ts = now) {
+    if (agent === HIDDEN || p.pid === process.pid) return;
+    const cmd = redact(tidy(String(p.cmd || p.exe || '')).slice(0, 20000)).slice(0, 6000); const old = this.live.get(p.pid); const same = old && (!p.start || !old.start || old.start === p.start);
+    if (same && old.cmd === cmd) return;
+    if (old) this.finish(old, { end: now }, !same);
+    this.live.set(p.pid, { ...(this.resume?.(p.pid, p.start) ?? { id: `proc:${ts}:${p.pid}:${this.turn++ % 1000}`, kind: 'process', ts, agent, pid: p.pid, ppid: p.ppid ?? null, start: p.start ?? null, cmd, cwd: p.cwd || null }), end: null, code: null, opened: now });
+  }
+  finish({ opened, ...rec }, how, gone = true) {
+    if (gone) { this.live.delete(rec.pid); this.gone.set(`${rec.pid}@${rec.start}`, how.end); } const done = { ...rec, ...how }; this.onEnd?.(done);
+    if (gone && rec.agent !== 'terminal') { this.ended.unshift(done); this.ended.length = Math.min(this.ended.length, 500); }
+  }
+
+  // at: quando è stata scattata la fotografia dei processi. Ciò che è nato dopo non vi compare ma non è finito.
+  update(rows, now = Date.now(), at = now) {
     const load = new Map(); const usage = new Map();
     for (const p of rows) { const k = `${p.pid}@${p.start}`; const old = this.usage.get(k); usage.set(k, { cpu: p.cpu, at: now }); if (old && now > old.at) load.set(p.pid, Math.max(0, Math.round(((p.cpu - old.cpu) / (now - old.at)) * 1000) / 10)); }
-    this.usage = usage; const agents = buildTree(rows, now, load); const attached = new Set(); const by = new Map(rows.map((p) => [p.pid, p])); const orphans = [];
-    for (const a of agents) for (const c of a.children) { const k = `${c.pid}@${c.start}`; attached.add(k); if (!this.seen.has(k)) this.seen.set(k, { pid: c.pid, start: c.start, cmd: c.cmd, agent: a.agent, first: now }); }
-    for (const [k, s] of this.seen) {
-      const p = by.get(s.pid);
-      if (!p || p.start !== s.start) { this.seen.delete(k); this.live.delete(s.pid); this.finish({ pid: s.pid, cmd: s.cmd, agent: s.agent, first: s.first, end: now }); } else if (!attached.has(k)) orphans.push({ ...show(p, 0, now, load), agent: s.agent });
+    this.usage = usage; const by = new Map(rows.map((p) => [p.pid, p])); const agents = buildTree(rows, now, load); const attached = new Set(agents.flatMap((a) => [a.pid, ...a.children.map((c) => c.pid)]));
+    let shells = buildTree(rows, now, load, (p) => !attached.has(p.pid) && isShell(p)); const inner = new Set(shells.flatMap((s) => s.children.map((c) => c.pid))); shells = shells.filter((s) => !inner.has(s.pid));
+    for (const [pid, r] of [...this.live]) { const p = by.get(pid); if (p ? r.start && p.start !== r.start : r.opened <= at) this.finish(r, { end: now }); }
+    for (const [k, t] of this.gone) if (now - t > 30e3) this.gone.delete(k); // una fotografia lenta può contenere processi già finiti
+    for (const [pid, o] of this.owners) if (!by.has(pid) && o.at <= at) this.owners.delete(pid);
+    for (const a of [...agents, ...shells]) for (const c of [a, ...a.children]) {
+      const p = by.get(c.pid); const agent = this.own(c.pid, c === a ? a.agent : OWN.test(p.cmd) || this.owners.get(p.ppid)?.agent === HIDDEN ? HIDDEN : this.owners.get(c.pid)?.agent ?? a.agent, now);
+      if (!this.live.has(c.pid) && !this.gone.has(`${c.pid}@${c.start}`)) this.open(p, agent, now, p.epoch ? Math.round(p.epoch * 1000) : now); // i programmi possono cambiare titolo: conta quello dell'avvio
     }
-    this.agents = agents; this.orphans = orphans; return agents;
+    this.orphans = [...this.live.values()].filter((r) => r.agent !== 'terminal' && by.has(r.pid) && !attached.has(r.pid)).map((r) => ({ ...show(by.get(r.pid), 0, now, load), agent: r.agent }));
+    this.agents = agents; this.shells = shells; return agents;
   }
-  async poll() { this.update(await snapshot(this.bin)); this.follow(); return this.agents; }
-  find(pid, start) { return [...this.agents, ...this.agents.flatMap((a) => a.children), ...this.orphans].find((p) => p.pid === pid && (!start || p.start === start)) ?? null; }
+  async poll() { const at = Date.now(); this.update(await snapshot(this.bin), undefined, at); this.follow(); return this.agents; }
+  running() { return [...this.live.values()].map(({ opened, ...r }) => r); }
+  find(pid, start) { return [...this.agents, ...this.agents.flatMap((a) => a.children ?? []), ...this.orphans].find((p) => p.pid === pid && (!start || p.start === start)) ?? null; }
 
+  // onChange(vero) se è cambiato qualcosa di un'IA, onChange(falso) se riguarda solo il terminale dell'utente.
   // Il componente C++ segnala avvii e uscite appena avvengono (macOS) o entro 80 ms (Linux e Windows).
   watch(onChange) {
     if (!fs.existsSync(this.bin ?? '')) return;
     const p = this.native = spawn(this.bin, ['watch', String(process.pid)], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true }); this.followed = new Set(); let rest = '';
     const lost = () => { if (this.native === p) this.native = null; }; p.on('error', lost); p.on('close', lost); p.stdin.on('error', () => {});
     p.stdout.setEncoding('utf8'); p.stdout.on('data', (d) => {
-      const lines = (rest + d).split('\n'); rest = lines.pop();
-      for (const l of lines) { try { this.nativeEvent(JSON.parse(l)); } catch { /* riga non valida */ } }
-      onChange();
+      const lines = (rest + d).split('\n'); rest = lines.pop(); let ai = false;
+      for (const l of lines) { try { const who = this.nativeEvent(JSON.parse(l)); if (who && who !== 'terminal' && who !== HIDDEN) ai = true; } catch { /* riga non valida */ } }
+      onChange(ai);
     });
   }
   follow() {
-    if (!this.native) return; const now = new Set(this.agents.map((a) => a.pid));
+    if (!this.native) return; const now = new Set([...this.shells, ...this.agents].map((a) => a.pid));
     for (const pid of now) if (!this.followed.has(pid)) this.native.stdin.write(`+${pid}\n`);
     for (const pid of this.followed) if (!now.has(pid)) this.native.stdin.write(`-${pid}\n`);
     this.followed = now;
   }
   nativeEvent(e, now = Date.now()) {
-    if (e.t === 'exec') { const agent = this.agents.find((a) => a.pid === e.root)?.agent; if (agent) this.live.set(e.pid, { pid: e.pid, cmd: redact(e.cmd).slice(0, 2000), agent, first: now }); } else if (e.t === 'exit' && this.live.has(e.pid)) { const x = this.live.get(e.pid); this.live.delete(e.pid); this.finish({ ...x, end: now }); }
-  }
-  finish(x) { // la tabella dei processi e il C++ possono segnalare la stessa uscita
-    if (this.ended.slice(0, 40).some((y) => y.pid === x.pid && Math.abs(y.end - x.end) < 5000)) return;
-    this.ended.unshift(x); this.ended.length = Math.min(this.ended.length, 500);
+    const root = () => this.agents.find((a) => a.pid === e.root)?.agent ?? (this.shells.some((a) => a.pid === e.root) ? 'terminal' : null); const owner = (pid) => this.owners.get(pid)?.agent;
+    if (e.t === 'net') { const agent = owner(e.pid) ?? root(); const p = this.live.get(e.pid) ?? this.find(e.pid); if (agent && agent !== HIDDEN) this.onNet?.({ agent, pid: e.pid, cmd: p?.cmd ?? '', cwd: p?.cwd ?? this.find(e.root)?.cwd ?? null, ip: cleanIp(e.ip), port: e.port }); return agent; }
+    if (e.t === 'exit') { const agent = owner(e.pid) ?? root(); const r = this.live.get(e.pid); this.owners.delete(e.pid); if (r) this.finish(r, { end: now, code: e.code ?? null, ...(e.signal && { signal: e.signal }) }); return agent; }
+    if (e.t !== 'exec' && (e.t !== 'here' || this.live.has(e.pid))) return null;
+    const ai = agentOf(e); const agent = OWN.test(e.cmd) ? HIDDEN : ai ?? owner(e.pid) ?? owner(e.ppid) ?? root(); if (!agent) return null;
+    if (ai && e.root !== e.pid) this.native?.stdin.write(`+${e.pid}\n`); // da qui in poi i suoi figli sono suoi
+    this.own(e.pid, agent, now); this.open(e, agent, now); return agent;
   }
   close() { this.native?.kill(); this.native = null; }
+
+  // Connessioni aperte adesso. Su macOS le segnala già il componente C++, con più precisione.
+  async connections() {
+    const all = new Map(); for (const a of this.agents) for (const p of [a, ...a.children]) all.set(p.pid, { agent: a.agent, pid: p.pid, cmd: p.cmd, cwd: a.cwd }); for (const p of this.live.values()) all.set(p.pid, { agent: p.agent, pid: p.pid, cmd: p.cmd, cwd: p.cwd });
+    if (!all.size) return []; const out = [];
+    const add = (pid, remote) => { const m = /^(.+):(\d+)$/.exec(remote ?? ''); if (m && +m[2] && all.has(pid)) out.push({ ...all.get(pid), ip: cleanIp(m[1]), port: +m[2] }); };
+    if (WIN) { const { stdout } = await run('netstat.exe', ['-ano'], OPT).catch(() => ({ stdout: '' })); for (const l of stdout.split('\n')) { const w = l.trim().split(/\s+/); if (w[0] === 'TCP') add(+w.at(-1), w[2]); } } else if (LINUX) for (const pid of all.keys()) for (const n of (await this.details(pid))?.net ?? []) add(pid, n.split(' → ')[1]);
+    else { const { stdout } = await run('lsof', ['-nP', '-a', '-i', '-p', [...all.keys()].join(','), '-Fpn'], OPT).catch((e) => ({ stdout: e.stdout ?? '' })); let pid = 0; for (const l of stdout.split('\n')) { if (l[0] === 'p') pid = +l.slice(1); else if (l[0] === 'n') add(pid, l.split('->')[1]); } }
+    return out;
+  }
 
   async details(pid) {
     if (!this.find(pid)) return null; const files = new Set(); const net = new Set();

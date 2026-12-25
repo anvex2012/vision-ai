@@ -66,7 +66,7 @@ export class DiskWatcher {
     if (gone.length) this.report(r.dir, gone);
   }
   report(dir, gone) {
-    const now = Date.now(); const near = [...this.c.events.values()].filter((e) => e.agent !== 'disk' && now - (e.end ?? e.ts) < 60e3);
+    const now = Date.now(); const near = [...this.c.events.values()].filter((e) => e.agent !== 'disk' && e.kind !== 'net' && now - (e.end ?? e.ts) < 60e3);
     const left = gone.filter((p) => {
       const hit = near.find((e) => e.status !== 'denied' && e.deletes.some((d) => d.type !== 'other' && isAbs(d.path) && under(p, d.path)));
       if (hit) { hit.confirmed = (hit.confirmed ?? 0) + 1; this.c.emit('event', hit); }

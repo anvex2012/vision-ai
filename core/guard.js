@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { TIMEOUT, dataDir } from './channel.js';
-import { LEVELS } from './policy.js';
+import { MODES, isMode, modeOf } from './policy.js';
+import { serverName } from './hosts.js';
 
 export { TIMEOUT, dataDir };
 
@@ -14,7 +15,7 @@ export const GUARDED = ['claude', 'codex', 'copilot', 'cursor'];
 // Copia autonoma del controllo: continua a proteggere anche se l'app viene spostata o chiusa.
 export const runtimeDir = (home) => path.join(dataDir(home), 'runtime');
 const WIN = process.platform === 'win32'; const LAUNCHER = WIN ? 'vision-hook.exe' : 'vision-hook';
-const FILES = ['hook.js', 'guard.js', 'channel.js', 'policy.js', 'parsers.js', 'shell.js', 'powershell.js', 'paths.js', 'scripts.js', 'python/inspect_script.py'];
+const FILES = ['hook.js', 'guard.js', 'channel.js', 'policy.js', 'hosts.js', 'tail.js', 'parsers.js', 'shell.js', 'powershell.js', 'paths.js', 'scripts.js', 'python/inspect_script.py'];
 
 // app: { command, args } per avviare Vision AI quando serve mostrare un avviso ed è chiusa.
 export function deployRuntime(home, nativeDir, app) {
@@ -30,14 +31,14 @@ export function deployRuntime(home, nativeDir, app) {
 }
 
 export function readConfig(home) {
-  let j = null; try { j = JSON.parse(fs.readFileSync(path.join(dataDir(home), 'protezione.json'), 'utf8')); } catch (e) { if (e.code !== 'ENOENT') return { level: 'risky', agents: Object.fromEntries(GUARDED.map((a) => [a, true])), broken: true }; }
-  return { level: Object.hasOwn(LEVELS, j?.level) ? j.level : 'risky', agents: Object.fromEntries(GUARDED.map((a) => [a, j?.agents?.[a] === true])) };
+  let j = null; try { j = JSON.parse(fs.readFileSync(path.join(dataDir(home), 'protezione.json'), 'utf8')); } catch (e) { if (e.code !== 'ENOENT') return { mode: 'auto', servers: [], agents: Object.fromEntries(GUARDED.map((a) => [a, true])), broken: true }; }
+  return { mode: modeOf(j), servers: (Array.isArray(j?.servers) ? j.servers : []).filter((s) => typeof s === 'string' && serverName(s) === s), agents: Object.fromEntries(GUARDED.map((a) => [a, j?.agents?.[a] === true])) };
 }
 function writeAtomic(file, text, mode = 0o600) {
   let target = file; try { target = fs.realpathSync(file); mode = fs.statSync(target).mode & 0o777; } catch { fs.mkdirSync(path.dirname(file), { recursive: true }); }
   const tmp = `${target}.${process.pid}.tmp`; fs.writeFileSync(tmp, text, { mode }); fs.renameSync(tmp, target);
 }
-export function writeConfig(c, home) { fs.mkdirSync(dataDir(home), { recursive: true, mode: 0o700 }); writeAtomic(path.join(dataDir(home), 'protezione.json'), JSON.stringify({ level: c.level, agents: c.agents }, null, 2)); }
+export function writeConfig(c, home) { fs.mkdirSync(dataDir(home), { recursive: true, mode: 0o700 }); writeAtomic(path.join(dataDir(home), 'protezione.json'), JSON.stringify({ mode: c.mode, agents: c.agents, servers: c.servers ?? [] }, null, 2)); }
 
 const quote = (s) => `'${s.replaceAll("'", "'\\''")}'`;
 export function target(agent, home = os.homedir(), win = WIN) {
@@ -77,14 +78,16 @@ export function hookState(agent, home) {
 }
 
 export function guardStatus(home) {
-  const c = readConfig(home); return { level: c.level, broken: !!c.broken, agents: GUARDED.map((a) => ({ agent: a, on: c.agents[a], ...hookState(a, home) })) };
+  const c = readConfig(home); return { mode: c.mode, servers: c.servers, broken: !!c.broken, agents: GUARDED.map((a) => ({ agent: a, on: c.agents[a], ...hookState(a, home) })) };
 }
+const LOWER = { auto: 'Passa ad Automatica: le azioni sicure non chiederanno più il consenso', full: 'Passa ad Accesso completo: le IA potranno fare tutto senza chiederti nulla' };
 export async function changeGuard(change, home, { ask, deploy = () => {} }) {
-  const old = readConfig(home); const next = { level: Object.hasOwn(LEVELS, change.level) ? change.level : old.level, agents: { ...old.agents } };
+  const old = readConfig(home); const next = { mode: isMode(change.mode) ? change.mode : old.mode, agents: { ...old.agents }, servers: old.servers };
+  if (Array.isArray(change.servers)) { const l = change.servers.slice(0, 300).map(serverName); if (l.includes(null)) return { changed: false, message: 'Scrivi un server completo, per esempio api.esempio.it.' }; next.servers = [...new Set(l)]; }
   for (const a of GUARDED) if (typeof change.agents?.[a] === 'boolean') next.agents[a] = change.agents[a];
-  const off = GUARDED.filter((a) => old.agents[a] && !next.agents[a]); const lower = LEVELS[next.level] < LEVELS[old.level] && GUARDED.some((a) => old.agents[a]);
-  if (off.length || lower) {
-    const r = await ask({ title: 'Vuoi ridurre la protezione?', action: [off.length && `Spegni la protezione per: ${off.join(', ')}`, lower && 'Chiedi il consenso per meno azioni'].filter(Boolean).join('\n'), reasons: ['Acconsenti solo se lo hai chiesto tu.'] });
+  const off = GUARDED.filter((a) => old.agents[a] && !next.agents[a]); const any = GUARDED.some((a) => old.agents[a]); const lower = any && MODES[next.mode] < MODES[old.mode]; const added = any ? next.servers.filter((s) => !old.servers.includes(s)) : [];
+  if (off.length || lower || added.length) {
+    const r = await ask({ title: 'Vuoi ridurre la protezione?', action: [off.length && `Spegni la protezione per: ${off.join(', ')}`, lower && LOWER[next.mode], added.length && `Considera conosciuti: ${added.join(', ')}`].filter(Boolean).join('\n'), reasons: ['Acconsenti solo se lo hai chiesto tu.'] });
     if (r !== 'allow') return { changed: false, message: 'Protezione non modificata.' };
   }
   if (GUARDED.some((a) => next.agents[a])) deploy();
