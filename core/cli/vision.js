@@ -110,7 +110,7 @@ async function reach() {
 }
 async function interactive() {
   const link = await reach(); const deep = depth(); const fg = /(\d+)$/.exec(process.env.COLORFGBG ?? '')?.[1]; const look = (dark) => theme({ depth: deep, dark }); let ui;
-  ui = new Tui({ link, screen: new Screen(), theme: look(fg === undefined ? undefined : +fg < 7 || +fg === 8), retheme: look, save: async (o) => told(await download(ui.link, o)), reopen: reach });
+  ui = new Tui({ link, screen: new Screen({ grow: process.env.VISION_WINDOW === '1' }), theme: look(fg === undefined ? undefined : +fg < 7 || +fg === 8), retheme: look, save: async (o) => told(await download(ui.link, o)), reopen: reach });
   for (const s of ['SIGTERM', 'SIGHUP', 'SIGINT']) process.on(s, () => ui.stop()); process.on('exit', () => ui.stop()); ui.start(); await ui.done;
 }
 export async function main(argv) {

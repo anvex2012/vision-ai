@@ -25,7 +25,7 @@ export function deployRuntime(home, nativeDir, app) {
     fs.mkdirSync(path.dirname(f), { recursive: true, mode: 0o700 }); const t = `${f}.${process.pid}.tmp`; fs.writeFileSync(t, data, { mode });
     try { fs.renameSync(t, f); } catch (e) { if (!WIN) throw e; const old = `${f}.${Date.now()}.vecchio`; fs.renameSync(f, old); fs.renameSync(t, f); fs.rm(old, { force: true }, () => {}); } // su Windows un programma in uso si può solo rinominare
   };
-  if (WIN) { const exe = path.join(nativeDir, LAUNCHER); if (!fs.existsSync(exe)) throw new Error('Manca vision-hook.exe. Esegui: npm run build:native'); put(`bin/${LAUNCHER}`, fs.readFileSync(exe)); } else put(`bin/${LAUNCHER}`, fs.readFileSync(path.join(import.meta.dirname, 'bin/vision-hook')), 0o700); if (!WIN) put('bin/vision', fs.readFileSync(path.join(import.meta.dirname, 'bin/vision')), 0o700);
+  if (WIN) { const exe = path.join(nativeDir, LAUNCHER); if (!fs.existsSync(exe)) throw new Error('Manca vision-hook.exe. Esegui: npm run build:native'); put(`bin/${LAUNCHER}`, fs.readFileSync(exe)); } else put(`bin/${LAUNCHER}`, fs.readFileSync(path.join(import.meta.dirname, 'bin/vision-hook')), 0o700); if (!WIN) for (const n of ['bin/vision', 'bin/vision.command']) put(n, fs.readFileSync(path.join(import.meta.dirname, n)), 0o700);
   put('package.json', Buffer.from('{"type":"module"}')); put('electron', Buffer.from(process.env.APPIMAGE ?? process.execPath)); put('app.json', Buffer.from(JSON.stringify(app)));
   for (const f of FILES) put(f, fs.readFileSync(path.join(import.meta.dirname, f)));
 }

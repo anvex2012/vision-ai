@@ -10,7 +10,7 @@ import { Access } from './access.js';
 import { ProcessTracker } from './processes.js';
 import { filterEvents, folders, sessions, slim } from './query.js';
 import { serve } from './channel.js';
-import { commandState, installCommand, removeCommand } from './command.js';
+import { commandState, installCommand, openCommand, removeCommand } from './command.js';
 import { changeGuard, dataDir, deployRuntime, guardStatus, readConfig } from './guard.js';
 import { Connections } from './connections.js';
 import { KNOWN, serverKind } from './hosts.js';
@@ -110,6 +110,7 @@ export class Service extends EventEmitter {
       try { return await changeGuard({ mode: str(q.mode), servers: q.servers, agents: q.agents && typeof q.agents === 'object' ? q.agents : {} }, this.home, { ask: (r) => this.ask({ agent: 'Vision AI', items: [], ...r, reasons: [...(typeof note === 'string' ? [note] : []), ...r.reasons] }), deploy: this.deploy }); } catch (e) { return { changed: false, message: e.message }; } finally { this.changing = false; this.changed(); }
     },
     command: () => commandState(this.home),
+    openCommand: () => openCommand(this.home, { deploy: this.deploy }),
     setCommand: async (q) => { const r = q.on === true ? await installCommand(this.home, { deploy: this.deploy }) : removeCommand(this.home); this.changed(); return r; },
     testAlert: async () => ({ answer: await this.ask({ agent: 'Vision AI', title: 'Prova: Claude Code vuole cancellare un elemento', action: 'rm -rf ~/Documents/esempio', items: ['~/Documents/esempio (rm ricorsivo)'], folder: '~/Documents', reasons: ['È solo una prova: non succede nulla.'] }) }),
     access: (q) => this.access.report(str(q.cwd) || null),

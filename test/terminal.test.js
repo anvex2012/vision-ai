@@ -8,7 +8,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { PassThrough } from 'node:stream';
 import { address, connect, openApp, serve } from '../core/channel.js';
-import { commandState, installCommand, removeCommand } from '../core/command.js';
+import { commandState, installCommand, openCommand, removeCommand } from '../core/command.js';
 import { deployRuntime, readConfig, writeConfig } from '../core/guard.js';
 import { buildTree } from '../core/processes.js';
 import { Service } from '../core/service.js';
@@ -256,4 +256,21 @@ test('comando: installazione senza toccare i programmi degli altri', { skip: WIN
   const s = new Service({ home, nativeDir: '/nessuno', ask: async () => 'deny', app: {} }); t.after(() => s.close()); assert.equal(typeof s.call('command').installed, 'boolean'); // la pagina legge lo stato
   removeCommand(home, o); assert.deepEqual(fs.readdirSync(bin), []); fs.writeFileSync(path.join(bin, 'vision'), 'di un altro'); const no = installCommand(home, o); assert.equal(no.ok, false); assert.match(no.message, /esiste già/i); removeCommand(home, o); assert.equal(fs.readFileSync(path.join(bin, 'vision'), 'utf8'), 'di un altro');
   fs.rmSync(path.join(bin, 'vision')); const far = installCommand(home, { dirs: [locked], PATH: '/usr/bin', deploy }); assert.equal(far.ok, true); assert.equal(far.file, path.join(home, '.local/bin/vision')); assert.match(far.message, /export PATH/);
+});
+test('comando: l’app lo apre nel terminale del sistema', { skip: WIN }, async (t) => {
+  const home = tmp(t); const bin = path.join(home, 'bin'); fs.mkdirSync(bin); let deployed = 0; const deploy = () => { deployed++; deployRuntime(home, '/nessuno', { command: '/x', args: [] }); }; const calls = []; const run = async (...a) => { calls.push(a); }; const file = path.join(home, '.vision-ai/runtime/bin/vision.command'); const o = { dirs: [bin], deploy, run };
+  const early = await openCommand(home, { ...o, platform: 'darwin' }); assert.equal(early.ok, false); assert.match(early.message, /installa/i); assert.deepEqual(calls, []); assert.equal(deployed, 0); // prima va installato
+  installCommand(home, { dirs: [bin], PATH: bin, deploy }); fs.rmSync(file); assert.equal((await openCommand(home, { ...o, platform: 'darwin' })).ok, true); assert.deepEqual(calls.pop(), ['/usr/bin/open', [file]]); assert.equal(fs.statSync(file).mode & 0o777, 0o700); // la copia mancante torna al suo posto
+  const linux = (env) => openCommand(home, { ...o, platform: 'linux', env }); const none = await linux({ PATH: bin }); assert.equal(none.ok, false); assert.match(none.message, /scrivi: vision/); assert.deepEqual(calls, []);
+  const program = (n) => fs.writeFileSync(path.join(bin, n), '', { mode: 0o755 }); program('konsole'); assert.equal((await linux({ PATH: `/niente:${bin}` })).ok, true); assert.deepEqual(calls.pop(), [path.join(bin, 'konsole'), ['-e', file]]); program('gnome-terminal'); await linux({ PATH: bin }); assert.deepEqual(calls.pop(), [path.join(bin, 'gnome-terminal'), ['--', file]]);
+  program('mio'); await linux({ PATH: bin, TERMINAL: 'mio' }); assert.deepEqual(calls.pop(), [path.join(bin, 'mio'), ['-e', file]]); // conta la scelta dell'utente
+  const bad = await openCommand(home, { ...o, platform: 'darwin', run: async () => { throw new Error('no'); } }); assert.equal(bad.ok, false); assert.match(bad.message, /non si è aperto/);
+  const out = await new Promise((ok) => { const p = spawn(file, ['aiuto'], { env: { ...process.env, HOME: home } }); let x = ''; p.stdout.on('data', (d) => { x += d; }); p.on('close', () => ok(x)); }); assert.match(out, /vision scarica/); // il file avvia davvero «vision»
+});
+test('comando: chi usa il terminale non può aprire finestre', async (t) => {
+  const s = await service(t, tmp(t)); const link = await connect(s.home); t.after(() => link.close()); await assert.rejects(link.call('openCommand')); await assert.rejects(link.call('setCommand', { on: true }));
+});
+test('schermo: la finestra aperta dall’app si allarga, mai le altre', () => {
+  const open = (columns, rows, grow) => { let s = ''; const output = { columns, rows, write: (d) => { s += d; }, on() {}, off() {} }; const x = new Screen({ input: new PassThrough(), output, grow }); x.open(); x.close(); return /\u001b\[8;(\d+);(\d+)t/.exec(s)?.slice(1).map(Number); };
+  assert.deepEqual(open(80, 24, true), [46, 164]); assert.deepEqual(open(200, 24, true), [46, 200]); assert.equal(open(200, 60, true), undefined); assert.equal(open(80, 24), undefined);
 });

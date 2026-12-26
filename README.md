@@ -47,7 +47,7 @@ Switching to a less strict mode, or adding a known server, needs your confirmati
 
 ## Terminal command
 
-On macOS and Linux, install it from the app: **Protezione**, then **Comando per il terminale**, then **Installa**. It adds a link named `vision` in a folder your terminal already searches, and never replaces an existing command. If Vision AI is closed, `vision` starts it in the background.
+On macOS and Linux, click **Installa vision** at the top right of the app window. From then on, the same button opens `vision` in a new terminal window. You can also type `vision` yourself, and remove it under **Protezione**, then **Comando per il terminale**. Installing adds a link named `vision` in a folder your terminal already searches, and never replaces an existing command. If Vision AI is closed, `vision` starts it in the background.
 
 | Command | What it does |
 |---|---|

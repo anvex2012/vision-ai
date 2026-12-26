@@ -5,8 +5,11 @@ const KEYS = { '\u001b[A': 'up', '\u001bOA': 'up', '\u001b[B': 'down', '\u001bOB
 const TOKEN = /\u001b\[<[\d;]*[Mm]|\u001b\[M[^]{3}|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001b(?:\[[0-9;?]*[A-Za-z~]|O[A-Za-z])|[^]/gu;
 const PART = /\u001b(?:\[(?:[<?\d][\d;]*|M[^]{0,2})?|O|\][^\u0007\u001b]*)?$/; // codice arrivato a metà
 
+const ROOM = [46, 164]; // righe e colonne che bastano per le due colonne della panoramica
+
 export class Screen {
-  constructor({ input = process.stdin, output = process.stdout } = {}) { this.input = input; this.output = output; this.shown = []; this.onKey = () => {}; this.onWheel = () => {}; this.onClick = () => {}; this.onResize = () => {}; this.onBackground = () => {}; this.onEnd = () => {}; }
+  // grow: la finestra l'ha aperta l'app, quindi può allargarla.
+  constructor({ input = process.stdin, output = process.stdout, grow = false } = {}) { this.input = input; this.output = output; this.grow = grow; this.shown = []; this.onKey = () => {}; this.onWheel = () => {}; this.onClick = () => {}; this.onResize = () => {}; this.onBackground = () => {}; this.onEnd = () => {}; }
   get cols() { return this.output.columns || 80; }
   get rows() { return this.output.rows || 24; }
 
@@ -15,6 +18,7 @@ export class Screen {
     this.read ??= (d) => this.keys(d); this.resize ??= () => { this.shown = []; this.output.write('\u001b[2J'); this.onResize(); }; this.end ??= () => this.onEnd();
     input.on('data', this.read); input.on('end', this.end); input.resume(); output.on('resize', this.resize);
     output.write('\u001b[?1049h\u001b[?25l\u001b[?7l\u001b[2J\u001b[?1000h\u001b[?1006h\u001b]11;?\u0007'); // l'ultimo codice chiede il colore dello sfondo
+    const [r, c] = ROOM; if (this.grow && (this.rows < r || this.cols < c)) output.write(`\u001b[8;${Math.max(r, this.rows)};${Math.max(c, this.cols)}t`); this.grow = false;
   }
   close() {
     if (!this.on) return; this.on = false; const { input, output } = this; input.off('data', this.read); input.off('end', this.end); output.off('resize', this.resize); clearTimeout(this.escape);

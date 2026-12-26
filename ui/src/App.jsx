@@ -9,6 +9,7 @@ import { Processes } from './Processes.jsx';
 import { Folders } from './Folders.jsx';
 import { Access } from './Access.jsx';
 import { Guard } from './Guard.jsx';
+import { Mini } from './Mini.jsx';
 import { Boundary } from './ui.jsx';
 
 const NAV = [['home', 'Panoramica', House], ['activity', 'Attività', Activity], ['log', 'Log', SquareTerminal], ['process', 'Processi', Cpu], ['folders', 'Cartelle', FolderTree], ['access', 'Permessi', KeyRound], ['guard', 'Protezione', ShieldCheck]];
@@ -37,7 +38,7 @@ function Shell() {
         <p className="foot">{!o ? '' : !o.ready ? 'Leggo i registri…' : `${num(o.total)} eventi in ${o.days} giorni`}{o && !o.live ? <><br />Rilevamento immediato dei processi non attivo</> : null}</p>
       </aside>
       <main>
-        <div className="drag" />
+        <div className="drag"><Mini /></div>
         <Boundary key={view}>{error ? <p className="empty">Dati non disponibili: {error}</p> : !o ? null
           : view === 'home' ? <Home o={o} go={go} />
           : view === 'activity' ? <ActivityView key={filter.at} initial={filter} sessions={o.sessions} ready={o.ready} />
